@@ -12,8 +12,8 @@
 - [x] `npm test` réussi dans `frontend/` (utilitaires de messages d'erreur).
 - [x] `npm run test:coverage` exécuté avec les seuils > 70 % sur `payments`, `receipts`, `catering`, `accommodation` (93,32 % de statements au total).
 - [x] `npm run typecheck` et `npm run build` réussis dans `backend/` **et** `frontend/`.
-- [x] `npm audit --json` dans `backend/` relu et décisions enregistrées dans [`CONFORMITY-REPORT.md`](CONFORMITY-REPORT.md) ; `npm audit fix --force` **refusé**.
-- [x] `npm audit --omit=dev` dans `frontend/` : 0 vulnérabilité.
+- [x] `npm audit --json` dans `backend/` relu ([`audit-backend.json`](audit-backend.json)) et décisions enregistrées dans [`CONFORMITY-REPORT.md`](CONFORMITY-REPORT.md) ; `npm audit fix --force` **refusé**.
+- [x] `npm audit --json` dans `frontend/` ([`audit-front.json`](audit-front.json)) : 0 vulnérabilité.
 - [ ] C.6 (statique) au vert **et** procédure RLS du [`TEST-PLAN.md`](TEST-PLAN.md) § 3 exécutée sur Supabase réel, preuves consignées.
 - [ ] Scénario bout-en-bout du [`TEST-PLAN.md`](TEST-PLAN.md) § 4 rejoué sur un projet Supabase de validation.
 - [ ] Migrations appliquées dans l'ordre (§ 3) sur l'environnement cible ; aucun ré-execution de `001_initial_schema.sql` sur une base peuplée (le script contient des `DROP TABLE`).

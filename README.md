@@ -713,10 +713,32 @@ npm run build
 
 cd ../frontend
 npm test
+npm run test:coverage
 npm run typecheck
 npm run build
 ```
 
-Résultats livrés : backend **17 fichiers / 214 tests** au vert, couverture agrégée **93,32 % de statements, 76,71 % de branches, 96,11 % de functions, 95,23 % de lignes** sur les quatre modules métier ciblés (seuils > 70 % vérifiés) ; frontend **4 tests** au vert ; typecheck et build réussis des deux côtés. Détails dans le [rapport de conformité](docs/CONFORMITY-REPORT.md) § 6.
+Résultats livrés : backend **17 fichiers / 214 tests** au vert, couverture agrégée **93,32 % de statements, 76,71 % de branches, 96,11 % de functions, 95,23 % de lignes** sur les quatre modules métier ciblés (seuils > 70 % vérifiés) ; frontend **4 tests** au vert et couverture **100 %** des utilitaires `src/utils` (aucun objectif sur l'UI) ; typecheck et build réussis des deux côtés. Détails dans le [rapport de conformité](docs/CONFORMITY-REPORT.md) § 6.
 
 Le seed `999_test_scenario.sql` s'exécute **après** les migrations et les seeds existants, uniquement sur un environnement de test/validation. Il ne crée aucun compte Auth, aucun secret et aucune opération financière : QR, affectations, repas, paiements et reçus doivent être générés via l'API afin de préserver les audits et les règles de concurrence. Aucune instance Supabase réelle n'est fournie : les contrôles RLS et le scénario bout-en-bout restent à exécuter sur Supabase réel selon le plan de test.
+
+Il n'existe pas de `backend/README.md` ni de `frontend/README.md` séparés : ce README racine est le document unique qui regroupe l'architecture, l'API, les checklists métier, la sécurité et la Phase 9. Les deux `package.json` contiennent leurs scripts spécifiques.
+
+---
+
+## 13. Dette technique / Vulnérabilités npm
+
+Rapports bruts : [`docs/audit-backend.json`](docs/audit-backend.json) — **6 vulnérabilités (5 moderate, 1 high)** — et [`docs/audit-front.json`](docs/audit-front.json) — **0 vulnérabilité**. `npm audit fix --force` est **refusé** : les correctifs proposés sont des régressions majeures (`archiver@7.0.1`, `exceljs@3.4.0`). Aucune dépendance d'exécution n'a été changée en Phase 9.
+
+| Package | Version | Sévérité | Impact | Mitigation | Décision |
+|---|---|---|---|---|---|
+| `archiver` | 8.0.0 | moderate | DoS indirect via `readdir-glob` → `minimatch` | ZIP générés à partir de noms contrôlés (UUID), aucun motif glob issu d'une requête ; lots < 50 | **Accepter** (refus du downgrade 7.0.1) |
+| `readdir-glob` | 3.0.0 | moderate | Transitif via `archiver` | Aucun chemin utilisateur transmis au moteur de glob | **Accepter** (transitif) |
+| `minimatch` | 10.2.6 | moderate | Amplification `globparts` (GHSA-g3hv-75wg-m249) | Aucun pattern construit depuis une requête HTTP | **Accepter** (transitif) |
+| `exceljs` | 4.4.0 | moderate | `uuid` 8.3.2 (bornes de buffer) | API `uuid` v3/v5/v6 avec buffer non utilisée ; import réservé à `admin`/`member_manager`, signature `PK`, 5 Mo, 2 000 lignes, timeout 15 s, 10/h/utilisateur | **Accepter** (refus du downgrade 3.4.0) |
+| `uuid` | 8.3.2 | moderate | Transitif via `exceljs` | Même mitigation que `exceljs` | **Accepter** (transitif) |
+| `xlsx` | 0.18.5 | **high** | Prototype pollution + ReDoS (GHSA-4r6h-8v6p-xvw6, GHSA-5pgg-2g8v-p4x9) | Parsing backend uniquement, comptes privilégiés, signature `PK`, 5 Mo, 2 000 lignes, timeout ; `fixAvailable: false` | **Accepter temporairement** ; migration de la lecture vers `exceljs` à planifier |
+
+`pdfkit@0.21.0` et sa dépendance transitive `fontkit` ont été vérifiés : **aucun avis npm applicable** dans les versions installées. Aucune action requise.
+
+Dépendances ajoutées en Phase 9, toutes en développement : `vitest`, `@vitest/coverage-v8`, `supertest`, `@types/supertest` (backend) et `vitest` (frontend). Elles ne sont pas embarquées dans l'exécution de production. Détails complémentaires : [`CONFORMITY-REPORT.md`](docs/CONFORMITY-REPORT.md) § 4.

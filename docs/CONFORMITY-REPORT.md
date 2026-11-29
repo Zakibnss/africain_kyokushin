@@ -119,7 +119,7 @@ Résultats attendus complémentaires via l'API : 401 pour `anon` sur les routes 
 
 ## 4. Vulnérabilités npm et décisions
 
-`npm audit --json` dans `backend/` rapporte **6 vulnérabilités : 5 moderate, 1 high**. `npm audit fix --force` est **refusé** : les correctifs proposés sont des changements majeurs/downgrades (`archiver@7.0.1`, `exceljs@3.4.0`). `npm audit --omit=dev` dans `frontend/` rapporte **0 vulnérabilité**.
+`npm audit --json` dans `backend/` rapporte **6 vulnérabilités : 5 moderate, 1 high** (rapport brut : [`audit-backend.json`](audit-backend.json)). `npm audit fix --force` est **refusé** : les correctifs proposés sont des changements majeurs/downgrades (`archiver@7.0.1`, `exceljs@3.4.0`). `npm audit --json` dans `frontend/` rapporte **0 vulnérabilité** (rapport brut : [`audit-front.json`](audit-front.json)). `pdfkit@0.21.0` et `fontkit` ont été vérifiés spécifiquement : aucun avis applicable dans les versions installées.
 
 | Package | Version installée | Sévérité | Origine | Décision | Justification / mitigation |
 |---|---|---|---|---|---|
@@ -130,7 +130,7 @@ Résultats attendus complémentaires via l'API : 401 pour `anon` sur les routes 
 | `uuid` | 8.3.2 | moderate | transitif (`exceljs`) — absence de vérification de bornes de buffer (GHSA-w5hq-g745-h8pq) | **Conserver** (transitif) | Même justification que `exceljs` ; aucune API sensible n'est appelée avec un buffer contrôlé par un utilisateur. |
 | `xlsx` | 0.18.5 | **high** | direct — prototype pollution (GHSA-4r6h-8v6p-xvw6) et ReDoS (GHSA-5pgg-2g8v-p4x9) | **Accepter temporairement et documenter** ; `fixAvailable: false` | Aucun correctif proposé par npm. Usage limité au parsing backend de fichiers `.xlsx` uploadés par des comptes authentifiés et privilégiés, avec validation de signature, limite de taille/lignes, timeout de parsing et rate-limit. Plan de mitigation : migrer la lecture vers `exceljs` ou adopter une version corrigée distribuée hors registre npm après revue sécurité ; désactiver l'import si un nouveau vecteur exploitable est identifié. |
 
-Les seules modifications de dépendances de la Phase 9 sont des **outils de développement** : `vitest`, `@vitest/coverage-v8`, `supertest` et `@types/supertest` dans `backend/`, `vitest` dans `frontend/`. Aucune dépendance d'exécution n'a été changée ; `npm audit fix --force` n'a pas été appliqué.
+Les seules modifications de dépendances de la Phase 9 sont des **outils de développement** : `vitest`, `@vitest/coverage-v8`, `supertest` et `@types/supertest` dans `backend/`, `vitest` et `@vitest/coverage-v8` dans `frontend/`. Aucune dépendance d'exécution n'a été changée ; `npm audit fix --force` n'a pas été appliqué.
 
 ---
 
@@ -156,6 +156,7 @@ Les seules modifications de dépendances de la Phase 9 sont des **outils de dév
 | `backend/` — `npm run typecheck` | Réussi (`tsc --noEmit -p tsconfig.json`). |
 | `backend/` — `npm run build` | Réussi (`tsc -p tsconfig.json` → `dist/`). |
 | `frontend/` — `npm test` | **1 fichier, 4 tests réussis** (`apiMessage.test.ts`). |
+| `frontend/` — `npm run test:coverage` | **4 tests réussis**, 100 % de couverture v8 sur `src/utils` (aucun seuil fixé sur les composants UI). |
 | `frontend/` — `npm run typecheck` | Réussi (`tsc --noEmit`). |
 | `frontend/` — `npm run build` | Réussi (`tsc --noEmit && vite build`) ; avertissements Zod/chunk > 500 kB bénins. |
 | `backend/` — `npm audit --omit=dev` | 6 vulnérabilités de production (5 moderate, 1 high) : décisions au § 4. |

@@ -19,6 +19,7 @@ npm run build         # tsc -p tsconfig.json -> dist/
 
 cd ../frontend
 npm test              # Vitest — utilitaires de messages d'erreur API
+npm run test:coverage # Vitest + couverture v8 des utilitaires src/utils
 npm run typecheck
 npm run build         # tsc --noEmit && vite build
 ```
@@ -27,7 +28,7 @@ Notes :
 
 - Les tests Vitest utilisent `backend/tests/setup.ts` : environnement fictif, **aucun secret réel**, aucune connexion réseau.
 - Un avertissement bénin peut apparaître : configuration Vitest ESM chargée en CommonJS. Il n'affecte ni les résultats ni la couverture.
-- La couverture cible uniquement les modules métier listés dans `backend/vitest.config.ts`.
+- La couverture backend cible uniquement les modules métier listés dans `backend/vitest.config.ts` (seuils > 70 %). Le frontend couvre ses utilitaires `src/utils` via `frontend/vitest.config.ts`, sans seuil sur les composants purement UI.
 - Le jeu de données de démonstration est [`database/seed/999_test_scenario.sql`](../database/seed/999_test_scenario.sql) (test/validation uniquement).
 
 ---
