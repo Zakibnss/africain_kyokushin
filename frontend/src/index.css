@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* Phase 7 — état des paiements : impression A4 paysage. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  .payment-status-print {
+    max-width: none !important;
+  }
+
+  .payment-status-print .no-print,
+  .payment-status-print nav {
+    display: none !important;
+  }
+
+  .payment-status-sticky {
+    position: static !important;
+  }
+
+  /* La légende et les en-têtes restent visibles sur chaque page. */
+  .payment-status-legend {
+    display: block !important;
+    box-shadow: none !important;
+  }
+
+  .payment-status-table {
+    table-layout: fixed;
+    font-size: 9px;
+  }
+
+  .payment-status-table th,
+  .payment-status-table td {
+    padding: 3px 4px !important;
+  }
+
+  .payment-status-table thead {
+    display: table-header-group;
+  }
+
+  .payment-status-table tr {
+    break-inside: avoid;
+  }
+}
+
+/* Phase 8 — rapports financiers : A4 paysage, tableaux non coupés. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  .reports-print {
+    max-width: none !important;
+  }
+
+  .reports-print .no-print,
+  .reports-print nav {
+    display: none !important;
+  }
+
+  .reports-sticky {
+    position: static !important;
+  }
+
+  .reports-header-print {
+    break-after: avoid;
+  }
+
+  .reports-summary-grid {
+    break-inside: avoid;
+  }
+
+  .reports-table {
+    table-layout: auto;
+    font-size: 9px;
+  }
+
+  .reports-table th,
+  .reports-table td {
+    padding: 3px 4px !important;
+  }
+
+  .reports-table thead {
+    display: table-header-group;
+  }
+
+  .reports-table tfoot {
+    break-inside: avoid;
+  }
+
+  .reports-table tr {
+    break-inside: avoid;
+  }
+}

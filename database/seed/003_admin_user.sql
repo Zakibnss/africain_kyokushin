@@ -1,0 +1,20 @@
+-- ============================================================
+-- KYOKUSHIN EVENT MANAGER — PROMOTION D'UN ADMIN
+--
+-- Mode d'emploi :
+--   1. Créer le compte dans Supabase Auth (Dashboard > Authentication >
+--      Users > Add user) ou via l'API, avec email confirmé.
+--   2. Remplacer <uuid> ci-dessous par l'ID du compte auth.users.
+--   3. Exécuter ce script dans le SQL Editor Supabase.
+--
+-- Le script est commenté : il ne s'exécute pas tant qu'il n'est pas
+-- explicitement décommenté et que <uuid> n'a pas été remplacé.
+-- ============================================================
+
+-- INSERT INTO public.profiles (user_id, display_name, is_active)
+--   VALUES ('<uuid>', 'Admin', true)
+--   ON CONFLICT DO NOTHING;
+--
+-- INSERT INTO public.user_roles (user_id, role)
+--   VALUES ('<uuid>', 'admin')
+--   ON CONFLICT DO NOTHING;
