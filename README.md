@@ -688,3 +688,35 @@ Aucune instance réelle n'est fournie dans ce dépôt : les tests manuels ci-des
 - Aucune suppression de transaction, d’allocation ou de tarif n’est exposée : annulation par `UPDATE` et désactivation de tarif par `active=false`. La fiche publique ne renvoie que des statuts, jamais de montant.
 - Reçus : endpoints strictement authentifiés (`admin`/`cashier`/`finance_manager` en lecture et écriture, `admin`/`finance_manager` pour l'annulation). Bucket `receipts` privé, accès par URL signée 1 h uniquement, aucun token ni contenu PDF dans les audits. Aucune suppression de reçu ni de fichier : annulation logique par `UPDATE status='cancelled'`. Le ZIP est généré à la volée et n'est pas persisté.
 - Rapports : endpoints strictement authentifiés ; lecture `admin`/`finance_manager`/`cashier`, export `admin`/`finance_manager` uniquement (403 direct pour `cashier`, boutons masqués dans l'UI). Module 100 % lecture seule : aucune écriture SQL, aucun `withTransaction`, aucun statut précalculé lu. Les montants viennent des transactions `validated` et des allocations ; les tarifs sont résolus par le service partagé. Les exports sont générés en mémoire et jamais stockés ; les audits ne contiennent que des filtres et des agrégats.
+
+---
+
+## 12. Phase 9 — Finalisation avant production
+
+> **NE PAS DÉPLOYER EN PRODUCTION** tant que la matrice RLS C.6 et le plan Supabase réel ne sont pas validés. Aucun déploiement ni push n'a été effectué. Le dépôt contient le commit initial `144cbff` (`v0.8.0-pre-deploy`) ; la livraison Phase 9 est consignée dans le commit final tagué `v1.0.0-rc1`.
+
+Documents de référence :
+
+- [Plan de test (C.1 → C.10, procédure RLS manuelle)](docs/TEST-PLAN.md)
+- [Guide de déploiement (checklist, variables, migrations, vérifications, rollback)](docs/DEPLOYMENT.md)
+- [Rapport de conformité (statuts, sécurité, RLS C.6, décisions npm, dette technique)](docs/CONFORMITY-REPORT.md)
+- [Jeu de données de démonstration — test/validation uniquement](database/seed/999_test_scenario.sql)
+
+Commandes de test et de vérification (depuis `backend/`, puis `frontend/`) :
+
+```powershell
+cd backend
+npm test
+npm run test:coverage
+npm run typecheck
+npm run build
+
+cd ../frontend
+npm test
+npm run typecheck
+npm run build
+```
+
+Résultats livrés : backend **17 fichiers / 214 tests** au vert, couverture agrégée **93,32 % de statements, 76,71 % de branches, 96,11 % de functions, 95,23 % de lignes** sur les quatre modules métier ciblés (seuils > 70 % vérifiés) ; frontend **4 tests** au vert ; typecheck et build réussis des deux côtés. Détails dans le [rapport de conformité](docs/CONFORMITY-REPORT.md) § 6.
+
+Le seed `999_test_scenario.sql` s'exécute **après** les migrations et les seeds existants, uniquement sur un environnement de test/validation. Il ne crée aucun compte Auth, aucun secret et aucune opération financière : QR, affectations, repas, paiements et reçus doivent être générés via l'API afin de préserver les audits et les règles de concurrence. Aucune instance Supabase réelle n'est fournie : les contrôles RLS et le scénario bout-en-bout restent à exécuter sur Supabase réel selon le plan de test.

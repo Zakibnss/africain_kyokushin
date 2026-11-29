@@ -37,6 +37,17 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
+  // Erreurs HTTP de body-parser / multer (413 entity.too.large, 415, ...).
+  // On ne relaie que le statut : jamais le message brut ni la stack.
+  const httpStatus = (err as { status?: unknown }).status;
+  if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) {
+    res.status(httpStatus).json({
+      error: 'bad_request',
+      message: httpStatus === 413 ? 'Corps JSON trop volumineux (1 Mo maximum).' : 'Requête invalide.',
+    });
+    return;
+  }
+
   logServerError('error', err);
   if (!env.isProduction && err instanceof Error) {
     res.status(500).json({ error: 'internal_error', message: err.message, stack: err.stack });

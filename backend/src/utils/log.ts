@@ -7,7 +7,7 @@
 const PATTERNS: Array<[RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer ***'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[jwt]'],
-  [/\b(password|passwd|secret|token|api[_-]?key|service[_-]?role|authorization)\s*[:=]\s*("[^"]*"|'[^']*'|\S+)/gi, '$1=***'],
+  [/\b(password|passwd|secret|token|api[_-]?key|supabase[_-]?service[_-]?role[_-]?key|service[_-]?role|authorization)\s*[:=]\s*("[^"]*"|'[^']*'|\S+)/gi, '$1=***'],
   [/\b[0-9a-f]{64}\b/gi, '[hash]'],
 ];
 

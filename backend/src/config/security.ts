@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { env } from './env';
 
 /**
@@ -51,7 +51,8 @@ export const importRateLimiter = rateLimit({
   limit: 10,
   keyGenerator: (req) => {
     const user = (req as Request & { user?: { id?: string } }).user;
-    return user?.id ?? req.ip ?? 'unknown';
+    // ipKeyGenerator normalise les IPv6 (évite un contournement par /64).
+    return user?.id ?? ipKeyGenerator(req.ip ?? 'unknown');
   },
 });
 
