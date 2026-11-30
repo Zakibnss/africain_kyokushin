@@ -1,0 +1,15 @@
+-- Migration documentaire — migration token opaque → registration_id.
+--
+-- Aucune modification de schéma n'est nécessaire :
+--   * `members.member_id` est UNIQUE et sert désormais d'identifiant public ;
+--   * `members.qr_token_revoked_at` reste la source de vérité
+--     (NULL = QR actif, NOT NULL = QR révoqué) ;
+--   * `members.qr_token_hash` n'est PLUS utilisé. Les nouveaux membres le
+--     laissent à NULL. La colonne est conservée pour compatibilité, sans DROP,
+--     afin de ne pas casser les déploiements existants.
+--
+-- Quand la suppression sera réellement décidée (phase ultérieure), prévoir :
+--   ALTER TABLE public.members DROP COLUMN IF EXISTS qr_token_hash;
+--
+-- Ce fichier est volontairement sans effet : il peut être exécuté tel quel.
+SELECT 1;

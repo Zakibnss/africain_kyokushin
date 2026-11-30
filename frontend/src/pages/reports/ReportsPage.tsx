@@ -87,6 +87,7 @@ export function ReportsPage(): React.JSX.Element {
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
   const { hasAnyRole } = useAuth();
   const canExport = hasAnyRole(['admin', 'finance_manager']);
+  const canViewAccounting = hasAnyRole(['admin', 'finance_manager', 'cashier']);
   const today = useAlgiersDate();
 
   const countriesQuery = useQuery({
@@ -173,6 +174,14 @@ export function ReportsPage(): React.JSX.Element {
         subtitle="Analyse agrégée des paiements par pays et par type."
         actions={
           <div className="no-print flex flex-wrap items-center gap-2">
+            {canViewAccounting && (
+              <Link
+                to="/accounting"
+                className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-700 hover:bg-orange-100"
+              >
+                Voir le dashboard comptable
+              </Link>
+            )}
             {canExport && report && (
               <>
                 <button

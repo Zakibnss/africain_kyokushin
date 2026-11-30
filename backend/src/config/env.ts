@@ -17,6 +17,8 @@ const envSchema = z.object({
   FRONTEND_URL: z.string().url(),
   PUBLIC_BASE_URL: z.string().url(),
   TIMEZONE: z.string().min(1),
+  // Seuil de l'alerte `large_transaction` du dashboard comptable (DZD).
+  ACCOUNTING_LARGE_TRANSACTION_THRESHOLD: z.coerce.number().positive().default(500_000),
 });
 
 const parsed = envSchema.safeParse(process.env);

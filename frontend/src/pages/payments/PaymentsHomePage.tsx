@@ -16,6 +16,7 @@ export function PaymentsHomePage(): React.JSX.Element {
     'finance_manager',
     'member_manager',
   ]);
+  const canViewAccounting = hasAnyRole(['admin', 'finance_manager', 'cashier']);
 
   const summaryQuery = useQuery({
     queryKey: ['payments', 'summary'],
@@ -73,6 +74,14 @@ export function PaymentsHomePage(): React.JSX.Element {
               className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
               État global
+            </Link>
+          )}
+          {canViewAccounting && (
+            <Link
+              to="/accounting"
+              className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-700 hover:bg-orange-100"
+            >
+              Voir le dashboard comptable
             </Link>
           )}
           {canWrite && (

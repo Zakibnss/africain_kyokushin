@@ -13,7 +13,7 @@ vi.mock('../src/services/supabaseAnon', () => ({
 import app from '../src/app';
 import { env } from '../src/config/env';
 import { importRateLimiter, securityHeaders } from '../src/config/security';
-import { publicRateLimiter } from '../src/modules/public/public.routes';
+import { publicIpRateLimiter } from '../src/modules/public/public.routes';
 import { errorHandler } from '../src/middleware/errorHandler';
 import { logServerError, redact } from '../src/utils/log';
 
@@ -97,15 +97,15 @@ describe('Sécurité — limitation de débit', () => {
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
   });
 
-  it('limite les endpoints publics à 30 requêtes par minute', async () => {
-    const app = limiterApp(publicRateLimiter);
+  it('limite les endpoints publics à 20 requêtes par minute et par IP', async () => {
+    const app = limiterApp(publicIpRateLimiter);
     const statuses: number[] = [];
-    for (let index = 0; index < 31; index += 1) {
+    for (let index = 0; index < 21; index += 1) {
       const response = await request(app).get('/');
       statuses.push(response.status);
     }
-    expect(statuses.slice(0, 30).every((status) => status === 200)).toBe(true);
-    expect(statuses[30]).toBe(429);
+    expect(statuses.slice(0, 20).every((status) => status === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
   });
 
   it('limite les imports à 10 par heure et par utilisateur', async () => {

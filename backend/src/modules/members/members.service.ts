@@ -99,7 +99,8 @@ function toDto(
     role: row.role,
     created_at: new Date(row.created_at).toISOString(),
     updated_at: new Date(row.updated_at).toISOString(),
-    has_active_qr: row.qr_token_hash !== null && row.qr_token_revoked_at === null,
+    // `qr_token_hash` est déprécié : NULL = QR actif, NOT NULL = révoqué.
+    has_active_qr: row.qr_token_revoked_at === null,
     qr_revoked_at: row.qr_token_revoked_at,
     has_active_room: hasActiveRoom,
   };

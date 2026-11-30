@@ -1,4 +1,5 @@
 import { PAYMENT_TYPE_CODES, type AppRole, type PaymentTypeCode } from '../../domain/roles';
+import { invalidateAccountingCache } from '../accounting/accounting.cache';
 import { db, withTransaction } from '../../services/db';
 import { badRequest, conflict, forbidden, notFound } from '../../types/errors';
 import { ALGIERS_TIME_ZONE, algiersDate } from '../../utils/time';
@@ -317,6 +318,7 @@ export async function createIndividual(
     );
     return { transaction, allocation: allocationResult.rows[0]! };
   });
+  invalidateAccountingCache();
 
   const newStatus = await computeMemberStatus(member.id, input.payment_type_code);
   const warning = input.override_already_paid
@@ -511,6 +513,7 @@ export async function createCollective(
       paidMembers,
     };
   });
+  invalidateAccountingCache();
 
   const memberById = new Map(written.eligible.map((member) => [member.id, member]));
   const warning =
@@ -765,6 +768,7 @@ export async function cancelTransaction(
     );
     return { transaction: updateResult.rows[0]!, reference: current };
   });
+  invalidateAccountingCache();
 
   return {
     response: { transaction: mapTransaction(cancelled.transaction, false) },

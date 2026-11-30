@@ -129,7 +129,8 @@ curl -sI http://<HOTE_BACKEND>:<PORT>/health
 |---|---|---|
 | Global (hors `/health`) | 100 req/min/IP | 101ᵉ requête ⇒ 429 `rate_limit_exceeded` |
 | `/api/auth/login` | 5 tentatives / 15 min / IP (succès non comptés) | 6ᵉ échec ⇒ 429 |
-| `/api/public/participants/:token` | 30 req/min/IP | 31ᵉ requête ⇒ 429 |
+| `/api/public/participants/scan/:registration_id` | 20 req/min/IP | 21ᵉ requête ⇒ 429 |
+| `/api/public/participants/scan/:registration_id` | 60 req/min/registration_id, toutes IP confondues | 61ᵉ requête sur le même ID ⇒ 429, même avec une IP propre |
 | Import Excel | 10 imports / heure / utilisateur authentifié | 11ᵉ appel ⇒ 429 |
 
 Les réponses 429 sont neutres : aucun compteur ni fenêtre exposés.

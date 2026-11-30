@@ -89,6 +89,7 @@ export interface MemberDetailResponse {
 
 export interface PublicUrlResponse {
   public_url: string;
+  active: boolean;
 }
 
 export interface ImportValidRow {

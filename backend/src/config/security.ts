@@ -37,11 +37,11 @@ export const loginRateLimiter = rateLimit({
   skipSuccessfulRequests: true,
 });
 
-/** 30 requêtes / min / IP sur les endpoints publics (Phase 1). */
+/** 20 requêtes / min / IP sur les endpoints publics (scan par registration_id). */
 export const publicRateLimiter = rateLimit({
   ...base,
   windowMs: 60_000,
-  limit: 30,
+  limit: 20,
 });
 
 /** 10 imports / heure / utilisateur authentifié (clé = JWT subject). */

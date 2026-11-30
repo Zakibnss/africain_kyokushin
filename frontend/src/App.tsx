@@ -3,7 +3,7 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
 import { useAuth } from './hooks/useAuth';
 import { LoginPage } from './pages/auth/LoginPage';
-import { AccountingPage } from './pages/accounting/AccountingPage';
+import { AccountingDashboardPage } from './pages/accounting/AccountingDashboardPage';
 import { UsersManagementPage } from './pages/admin/UsersManagementPage';
 import { QrCodesPage } from './pages/admin/QrCodesPage';
 import { AccommodationHomePage } from './pages/accommodation/AccommodationHomePage';
@@ -69,7 +69,7 @@ export default function App(): React.JSX.Element {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/participant/scan/:token" element={<ParticipantScanPage />} />
+      <Route path="/scan/:registration_id" element={<ParticipantScanPage />} />
 
       <Route
         path="/admin/users"
@@ -323,7 +323,9 @@ export default function App(): React.JSX.Element {
         path="/accounting"
         element={
           <ProtectedRoute>
-            <AccountingPage />
+            <RoleGuard roles={['admin', 'finance_manager', 'cashier']}>
+              <AccountingDashboardPage />
+            </RoleGuard>
           </ProtectedRoute>
         }
       />

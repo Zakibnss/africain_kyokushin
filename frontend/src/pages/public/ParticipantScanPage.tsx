@@ -27,15 +27,24 @@ function MessageScreen({ title, detail }: { title: string; detail: string }): Re
 }
 
 export function ParticipantScanPage(): React.JSX.Element {
-  const { token } = useParams<{ token: string }>();
-  const { data, isLoading, error, isInvalidToken, isFetching, refetch } = usePublicParticipant(token);
+  const { registration_id: registrationId } = useParams<{ registration_id: string }>();
+  const { data, isLoading, error, errorCode, isFetching, refetch } =
+    usePublicParticipant(registrationId);
 
   if (isLoading) {
     return <MessageScreen title="Lecture du QR code…" detail="Veuillez patienter." />;
   }
 
-  if (isInvalidToken) {
+  if (errorCode === 'invalid_format') {
+    return <MessageScreen title="Identifiant invalide." detail="Vérifiez le numéro inscrit sur la carte." />;
+  }
+
+  if (errorCode === 'invalid_registration') {
     return <MessageScreen title="QR code invalide ou révoqué." detail="Demandez une nouvelle carte au staff." />;
+  }
+
+  if (errorCode === 'rate_limit_exceeded') {
+    return <MessageScreen title="Trop de scans, réessayez dans une minute." detail="Patientez puis réessayez." />;
   }
 
   if (error || !data) {

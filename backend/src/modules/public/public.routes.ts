@@ -1,51 +1,97 @@
+import { createHash } from 'node:crypto';
+import type { Request, Response } from 'express';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { MealType, PaymentTypeCode } from '../../domain/roles';
-import { hashToken } from '../../services/qr.service';
+import { logAudit } from '../../services/audit.service';
 import { supabaseAdmin } from '../../services/supabaseAdmin';
-import { AppError, notFound } from '../../types/errors';
+import { AppError, badRequest, notFound } from '../../types/errors';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { eventDate } from '../../utils/time';
 import { computeMemberStatuses } from '../payments/payment-status.service';
 
 export const publicRouter = Router();
 
-/** SEUL endpoint sans authentification : 30 requêtes / minute / IP. */
-export const publicRateLimiter = rateLimit({
+/** Identifiant fonctionnel : 2 à 31 caractères, lettres/chiffres/tirets. */
+const REGISTRATION_ID_RE = /^[A-Z0-9][A-Z0-9-]{1,30}$/i;
+
+function tooManyRequests(_req: Request, res: Response): void {
+  res.status(429).json({
+    error: 'rate_limit_exceeded',
+    message: 'Trop de requêtes. Réessayez dans une minute.',
+  });
+}
+
+/** 20 requêtes / minute / IP sur la fiche publique. */
+export const publicIpRateLimiter = rateLimit({
   windowMs: 60_000,
-  limit: 30,
+  limit: 20,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  handler: (_req, res) => {
-    res.status(429).json({
-      error: 'rate_limit_exceeded',
-      message: 'Trop de requêtes. Réessayez dans une minute.',
-    });
-  },
+  handler: tooManyRequests,
+});
+
+/**
+ * 60 requêtes / minute / registration_id, TOUTES IP CONFONDUES.
+ * Le registration_id étant devinable (KYK-001, KYK-002…), un attaquant qui
+ * répartit ses requêtes sur plusieurs IP ne doit pas pouvoir énumérer les
+ * fiches. La clé est volontairement indépendante de l'IP.
+ */
+export const registrationRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: false, // le compteur IP est déjà exposé par le limiter ci-dessus
+  legacyHeaders: false,
+  keyGenerator: (req) => `registration:${String(req.params.registration_id ?? '').trim().toUpperCase()}`,
+  handler: tooManyRequests,
 });
 
 type DistributionStatus = 'distributed' | 'not_distributed';
 
 publicRouter.get(
-  '/participants/:token',
-  publicRateLimiter,
+  '/participants/scan/:registration_id',
+  publicIpRateLimiter,
+  registrationRateLimiter,
   asyncHandler(async (req, res) => {
-    const token = String(req.params.token);
-    const hash = hashToken(token);
+    const raw = String(req.params.registration_id ?? '').trim();
+    if (!REGISTRATION_ID_RE.test(raw)) {
+      throw badRequest('invalid_format', 'Identifiant invalide.');
+    }
 
+    // Comparaison case-insensitive : l'ID est stocké tel que saisi à la
+    // création, mais `UPPER(member_id) = UPPER(:param)` est appliqué à la
+    // lecture. `ilike` sans joker en est l'équivalent PostgREST.
+    const registrationId = raw.toUpperCase();
     const { data: member, error: memberError } = await supabaseAdmin
       .from('members')
-      .select('id, member_id, first_name, last_name, role, country_id')
-      .eq('qr_token_hash', hash)
-      .is('qr_token_revoked_at', null)
+      .select('id, member_id, first_name, last_name, role, country_id, qr_token_revoked_at')
+      .ilike('member_id', raw)
       .maybeSingle();
 
     if (memberError) {
       throw new AppError(500, 'database_error', 'Impossible de vérifier le QR code.');
     }
-    if (!member) {
-      // Message neutre : token invalide ET révoqué sont indifférenciables.
-      throw notFound('invalid_token', 'QR code invalide ou révoqué.');
+
+    // Audit RGPD-compatible : aucun IP, aucun token. Seul un hash tronqué du
+    // user-agent permet de repérer un scan automatisé.
+    const uaHash = createHash('sha256')
+      .update(req.header('user-agent') ?? '')
+      .digest('hex')
+      .slice(0, 8);
+    await logAudit({
+      action: 'public_scan',
+      entityTable: 'members',
+      entityId: member?.id ?? null,
+      details: {
+        registration_id: registrationId,
+        ua_hash: uaHash,
+        timestamp: new Date().toISOString(),
+      },
+    });
+
+    // Message neutre : inconnu ET révoqué sont indifférenciables.
+    if (!member || member.qr_token_revoked_at) {
+      throw notFound('invalid_registration', 'QR code invalide ou révoqué.');
     }
 
     const { data: country, error: countryError } = await supabaseAdmin
@@ -148,3 +194,6 @@ publicRouter.get(
     });
   }),
 );
+
+// Ancienne route `/participants/:token` supprimée : aucun token n'est plus
+// vérifié, les QR imprimés avec l'ancien format sont à régénérer.

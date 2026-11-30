@@ -1,6 +1,6 @@
 import { currentUser } from '../../middleware/auth';
 import { logAudit } from '../../services/audit.service';
-import { ensureMemberQr, getActiveQrPublicUrl, revokeMemberQr } from '../../services/qr.service';
+import { ensureMemberQr, getMemberQrPublicUrl, revokeMemberQr } from '../../services/qr.service';
 import { AppError } from '../../types/errors';
 import { asyncHandler } from '../../utils/asyncHandler';
 import {
@@ -102,8 +102,7 @@ export const revokeMemberQrCode = asyncHandler(async (req, res) => {
 
 /** URL publique contrôlée : admin/member_manager uniquement (voir routes). */
 export const getPublicUrl = asyncHandler(async (req, res) => {
-  const url = await getActiveQrPublicUrl(paramId(req.params.id));
-  res.json({ public_url: url });
+  res.json(await getMemberQrPublicUrl(paramId(req.params.id)));
 });
 
 export const getCountries = asyncHandler(async (_req, res) => {

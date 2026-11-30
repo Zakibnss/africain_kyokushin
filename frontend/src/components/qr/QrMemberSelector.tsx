@@ -21,12 +21,29 @@ function QrBadge({ member }: { member: Pick<MemberDTO, 'has_active_qr' | 'qr_rev
   );
 }
 
+function publicScanUrl(registrationId: string): string {
+  const base =
+    (import.meta.env.VITE_PUBLIC_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
+    window.location.origin;
+  return `${base}/scan/${encodeURIComponent(registrationId)}`;
+}
+
+async function copyPublicUrl(url: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    // Presse-papiers indisponible (contexte non sécurisé) : copie ignorée.
+  }
+}
+
 export function QrMemberSelector({
   selectedIds,
   onSelectedIdsChange,
+  showPublicUrl = false,
 }: {
   selectedIds: string[];
   onSelectedIdsChange: (ids: string[]) => void;
+  showPublicUrl?: boolean;
 }): React.JSX.Element {
   const [filters, setFilters] = useState<MemberFilterValues>({
     mode: 'country',
@@ -121,6 +138,27 @@ export function QrMemberSelector({
               <span className="block truncate text-xs text-slate-500">
                 {member.member_id} · {MEMBER_ROLE_LABELS[member.role]} · {member.country?.name ?? '—'}
               </span>
+              {showPublicUrl && (
+                <span className="mt-1 flex items-center gap-2">
+                  <span
+                    className="min-w-0 flex-1 truncate text-xs text-slate-400"
+                    title={publicScanUrl(member.member_id)}
+                  >
+                    URL publique : {publicScanUrl(member.member_id)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void copyPublicUrl(publicScanUrl(member.member_id));
+                    }}
+                    className="shrink-0 rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-100"
+                  >
+                    Copier
+                  </button>
+                </span>
+              )}
             </span>
             <QrBadge member={member} />
           </label>

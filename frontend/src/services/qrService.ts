@@ -23,8 +23,15 @@ function fallbackFilename(memberIds: string[]): string {
 }
 
 /** Télécharge le PNG (1 membre) ou le ZIP (N membres) renvoyé par l'API. */
-export async function downloadQrCodes(memberIds: string[]): Promise<void> {
-  const response = await api.post('/qr/generate', { member_ids: memberIds }, { responseType: 'blob' });
+export async function downloadQrCodes(
+  memberIds: string[],
+  options: { unrevoke?: boolean } = {},
+): Promise<void> {
+  const response = await api.post(
+    '/qr/generate',
+    { member_ids: memberIds, ...(options.unrevoke ? { unrevoke: true } : {}) },
+    { responseType: 'blob' },
+  );
   const filename = filenameFromDisposition(
     response.headers['content-disposition'] as string | undefined,
     fallbackFilename(memberIds),
@@ -51,6 +58,13 @@ export const qrService = {
       member_ids: memberIds,
     });
     return data.revoked;
+  },
+
+  async reactivate(memberIds: string[]): Promise<number> {
+    const { data } = await api.post<{ reactivated: number }>('/qr/reactivate', {
+      member_ids: memberIds,
+    });
+    return data.reactivated;
   },
 
   downloadQrCodes,

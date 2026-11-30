@@ -1,4 +1,5 @@
 import { PAYMENT_TYPE_CODES, type AppRole, type PaymentTypeCode } from '../../domain/roles';
+import { invalidateAccountingCache } from '../accounting/accounting.cache';
 import { db, withTransaction } from '../../services/db';
 import { supabaseAdmin } from '../../services/supabaseAdmin';
 import { AppError, badRequest, conflict, notFound } from '../../types/errors';
@@ -544,6 +545,7 @@ export async function generateIndividual(
     }
     return created;
   });
+  invalidateAccountingCache();
 
   const warnings: string[] = [];
   const audits: AuditHint[] = [];
@@ -693,6 +695,7 @@ export async function generateCollective(
     }
     return created;
   });
+  invalidateAccountingCache();
 
   const warnings: string[] = [];
   const audits: AuditHint[] = [];
@@ -928,6 +931,7 @@ export async function cancelReceipt(
     );
     return { id: rows[0]!.id as string, receiptNumber: current.receipt_number };
   });
+  invalidateAccountingCache();
 
   return {
     receipt: await getReceipt(updated.id),

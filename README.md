@@ -2,7 +2,7 @@
 
 Plateforme de gestion administrative et financière d'une compétition africaine de Kyokushin Kai Karate.
 
-**Phases livrées :** initialisation, authentification, gestion des comptes staff (admin), QR codes (génération / révocation / scan public), **module Membres complet** (CRUD, import Excel, fiches, URL publique contrôlée), **module Hébergement complet** (blocs, chambres, affectations transactionnelles, recherche, capacité, export XLSX), **module Restauration complet** (validation atomique des repas, UI scan vert/rouge, rapports, export XLSX, fuseau `Africa/Algiers` strict), **module Paiements complet** (tarifs, encaissements individuels/collectifs, annulation traçable), **module Reçus complet** (génération individuelle/collective, PDF privé, consultation, réimpression, annulation), **module Payment Status complet** (tableau color-coded, filtres URL, légende accessible, modale détail membre) et **module Rapports financiers complet** (agrégation par pays/type, exports Excel/PDF en mémoire, audits, `/reports`).  
+**Phases livrées :** initialisation, authentification, gestion des comptes staff (admin), QR codes (génération / révocation / scan public), **module Membres complet** (CRUD, import Excel, fiches, URL publique contrôlée), **module Hébergement complet** (blocs, chambres, affectations transactionnelles, recherche, capacité, export XLSX), **module Restauration complet** (validation atomique des repas, UI scan vert/rouge, rapports, export XLSX, fuseau `Africa/Algiers` strict), **module Paiements complet** (tarifs, encaissements individuels/collectifs, annulation traçable), **module Reçus complet** (génération individuelle/collective, PDF privé, consultation, réimpression, annulation), **module Payment Status complet** (tableau color-coded, filtres URL, légende accessible, modale détail membre) et **module Rapports financiers complet** (agrégation par pays/type, exports Excel/PDF en mémoire, audits, `/reports`), ainsi que le **module Comptabilité complet** (dashboard financier en lecture seule, cache 5 min invalidé sur mutation, alertes, `/accounting`).  
 
 ---
 
@@ -107,6 +107,8 @@ PORT=4000
 FRONTEND_URL=http://localhost:5173
 PUBLIC_BASE_URL=http://localhost:5173
 TIMEZONE=Africa/Algiers
+# Optionnel — seuil de l'alerte large_transaction du dashboard comptable (DZD, défaut 500000)
+ACCOUNTING_LARGE_TRANSACTION_THRESHOLD=500000
 ```
 
 `SUPABASE_URL`, `SUPABASE_ANON_KEY` et `SUPABASE_JWT_SECRET` se trouvent dans Supabase → Project Settings → API.  
@@ -123,8 +125,8 @@ Dans le SQL Editor Supabase, exécuter **dans cet ordre** :
 1. `database/migrations/001_initial_schema.sql`  
    Copie du schéma fourni + colonnes supplémentaires :
    - `profiles.is_active boolean NOT NULL DEFAULT true`
-   - `members.qr_token_hash text UNIQUE`
-   - `members.qr_token_revoked_at timestamptz`
+   - `members.qr_token_hash text UNIQUE` — **déprécié**, conservé pour compatibilité, laissé à NULL (plus aucun secret n'est généré)
+   - `members.qr_token_revoked_at timestamptz` — source de vérité : NULL = QR actif, NOT NULL = QR révoqué
    - création idempotente du bucket Storage privé `qr-codes`.
 
 2. `database/seed/002_countries.sql` — 15 pays (DZ, MA, TN, EG, NG, SN, CI, CM, GH, KE, ZA, ML, BF, NE, TZ).
@@ -185,7 +187,7 @@ Un compte peut en posséder plusieurs. Ordre de priorité des redirections :
 | finance_manager | `/accounting` |
 | aucun rôle | écran « Aucun rôle assigné, contactez l'administrateur. » |
 
-Routes protégées : middleware JWT + profil actif + rôles. `/api/public/participants/:token` est le **seul** endpoint sans auth (rate-limit 30 req/min/IP).
+Routes protégées : middleware JWT + profil actif + rôles. `/api/public/participants/scan/:registration_id` est le **seul** endpoint sans auth (20 req/min/IP **et** 60 req/min/registration_id).
 
 ---
 
@@ -213,8 +215,9 @@ Routes protégées : middleware JWT + profil actif + rôles. `/api/public/partic
 
 | Méthode | Route | Description |
 |---|---|---|
-| POST | `/api/qr/generate` | `{member_ids: uuid[]}` (1..N, sans doublon). 1 membre ⇒ `image/png` `attachment; filename="{member_id}.png"` ; N ⇒ ZIP streamé `qr-codes-YYYYMMDD-HHmm.zip`. Audit `qr_batch_generated` (count + member_ids, jamais de token/hash). |
-| POST | `/api/qr/revoke` | `{member_ids: uuid[]}` → `{revoked:n}`. Audit `qr_revoked` par membre + `qr_batch_revoked`. |
+| POST | `/api/qr/generate` | `{member_ids: uuid[], unrevoke?: boolean}` (1..N, sans doublon). URL déterministe `/scan/{member_id}` ; 1 membre ⇒ `image/png` `attachment; filename="{member_id}.png"` ; N ⇒ ZIP streamé `qr-codes-YYYYMMDD-HHmm.zip`. 409 `qr_revoked` si révoqué sans `unrevoke:true`. Audit `qr_batch_generated`. |
+| POST | `/api/qr/revoke` | `{member_ids: uuid[]}` → `{revoked:n}`. Pose `qr_token_revoked_at`, supprime le PNG. Audit `qr_revoked` + `qr_batch_revoked`. |
+| POST | `/api/qr/reactivate` | `{member_ids: uuid[]}` → `{reactivated:n}`. Remet `qr_token_revoked_at` à NULL et régénère le PNG (upsert, octets identiques). Audit `qr_reactivated`. |
 | GET | `/api/qr/members?country_id=&role=&search=` | Liste de sélection : `id, member_id, first_name, last_name, country, role, has_active_qr, qr_revoked_at`, plus la liste des pays. Aucun token ni hash. |
 
 ### Membres (lecture : tout rôle authentifié ; écriture/import : `admin` ou `member_manager`)
@@ -227,13 +230,13 @@ Routes protégées : middleware JWT + profil actif + rôles. `/api/public/partic
 | PUT | `/api/members/:id` | `{first_name?,last_name?,country_id?,role?}` (pas de `member_id`, champ interdit). Audit `member_updated` avec `changes`. |
 | DELETE | `/api/members/:id` | 405 `delete_not_supported` : un membre ne se supprime pas (références hébergement, repas, paiements, reçus). |
 | POST | `/api/members/:id/revoke-qr` | Révocation ciblée (même moteur que `/api/qr/revoke`). Audit `qr_revoked`. |
-| GET | `/api/members/:id/public-url` | **admin/member_manager uniquement** → `{public_url}`. Décode le PNG du bucket privé, vérifie le hash, puis renvoie l'URL complète. 404 `no_active_qr`, 409 `qr_png_missing`/`qr_png_mismatch`. |
+| GET | `/api/members/:id/public-url` | **admin/member_manager uniquement** → `{public_url, active}`. URL déterministe reconstruite depuis `member_id` ; aucun secret. `active:false` si le QR est révoqué. |
 | GET | `/api/members/countries` ou `/api/countries` | `{data:[{id,name,iso2}]}`. |
 | POST | `/api/members/import/preview` | Multipart `file` (.xlsx, 5 Mo, 2000 lignes max) → rapport + `preview_token` HMAC valide 15 min. Aucune écriture. |
 | POST | `/api/members/import/confirm` | Multipart `file` + `preview_token` → `{imported,skipped_errors,skipped_duplicates,qr_ready,qr_failed,inserted_ids}`. Insertion en une transaction ; QR en best-effort. Audit `members_imported`. |
 | GET | `/api/members/import/template` | Modèle `.xlsx` (format A + exemple + onglet `Instructions`). |
 
-`MemberDTO` contient `has_active_qr`, `qr_revoked_at` et `has_active_room` (badges), jamais `qr_token_hash` ni le token. Le champ `category` n'existe pas et n'est pas exposé (voir § Import).
+`MemberDTO` contient `has_active_qr` (= `qr_token_revoked_at === null`), `qr_revoked_at` et `has_active_room` (badges), jamais `qr_token_hash`. Le champ `category` n'existe pas et n'est pas exposé (voir § Import).
 
 ### Import Excel
 
@@ -477,11 +480,49 @@ Le jaune utilise un texte foncé et l'orange un orange foncé pour garantir un c
 
 **Frontend** : `/reports` avec menu « Rapports » pour les 3 rôles, filtres synchronisés (`?types=kata,kumite&countries=dz,ma&role=athlete&from=…&to=…`), génération uniquement au bouton « Générer le rapport », export désactivé tant que le rapport n'est pas généré, boutons d'export masqués pour `cashier`, impression A4 paysage via `window.print()`. Le PDF backend reste la version officielle.
 
-### Public (sans auth, 30 req/min/IP)
+### Module Comptabilité (Dashboard — Phase 9, lecture seule)
+
+| Méthode | Route | Rôles | Description |
+|---|---|---|---|
+| GET | `/api/accounting/dashboard` | admin, finance_manager, cashier | Vue d'ensemble financière agrégée. Aucune écriture, aucun endpoint métier, aucune table ni migration. Audit `accounting_dashboard_viewed`. |
+
+**Query** : `period=today|week|month|all` (défaut `all`), `from_date` et `to_date` (`AAAA-MM-JJ`, bornes inclusives à `Africa/Algiers`). `from_date`/`to_date` surchargent la période ; dès qu'un des deux est fourni, la période effective est `custom`. Les dates sont validées par Zod (`from_date <= to_date`).
+
+**Réponse** : `period {from,to,label}`, `kpis`, `today`, `by_payment_type[]`, `by_country[]`, `recent_transactions[]` (10), `recent_cancellations[]` (5), `alerts[]`.
+
+**KPI et calculs** :
+
+- `total_received = SUM(payment_allocations.amount)` sur `payment_transactions.status='validated'` ; `total_cancelled = SUM(payment_transactions.total_amount)` sur les transactions `cancelled` (montant annulé, jamais encaissé).
+- `transactions_validated` / `transactions_cancelled` et `receipts_issued` / `receipts_cancelled` sont comptés sur la même période ; `currency='DZD'`.
+- `members_paid` / `members_partial` / `members_unpaid` utilisent **uniquement** `computeStatusMatrix`, `computePaymentTotals` et `computeGlobalStatus` de `payment-status.service.ts`. Le statut est **actuel**, non filtré par la période. Seuls les membres avec au moins un type applicable sont comptés ; `not_applicable_all` est classé dans `members_unpaid`.
+- `by_payment_type` et `by_country` croisent les allocaions `validated` de la période avec les montants attendus issus de la matrice de statuts. `remaining = max(0, expected - received)`.
+- `today` est calculé à `Africa/Algiers`, indépendamment de la période affichée.
+- Lectures via `db.query` avec repli automatique sur l'API REST Supabase en cas d'erreur transport `DATABASE_URL` (même tolérance que `payment-status.service.ts`).
+
+**Alertes** :
+
+| Type | Règle | Sévérité | Drill-down |
+|---|---|---|---|
+| `many_cancellations_today` | Plus de 3 annulations aujourd'hui | warning | `/payments?status=cancelled` |
+| `receipt_cancelled_today` | Au moins 1 reçu annulé aujourd'hui | info | `/receipts/list?status=cancelled` |
+| `large_transaction` | Transaction > `ACCOUNTING_LARGE_TRANSACTION_THRESHOLD` DZD (défaut 500 000) | info | détail de la transaction |
+| `surplus_payment` | Au moins un membre avec `total_paid > total_expected` | warning | `/payment-status?status=paid` |
+
+Chaque alerte porte des `related_ids` pour le drill-down. Le caissier voit le dashboard et les montants, mais le motif d'annulation est tronqué à 50 caractères et aucun bouton d'export n'apparaît (les exports restent dans `/reports`).
+
+**Cache** : `Map` mémoire, TTL 5 min, clé `(période effective, from_date, to_date)`. `invalidateAccountingCache()` est appelée **après le COMMIT** de chaque mutation de `payments.service.ts` (création individuelle/collective, annulation) et de `receipts.service.ts` (génération individuelle/collective, annulation). L'audit est émis à chaque consultation, y compris sur un cache hit, avec uniquement `{period, from_date, to_date}` — aucun montant ni contenu.
+
+**Distinction avec `/reports`** : `/accounting` est une vue de pilotage (KPIs, alertes, transactions récentes, rafraîchissement automatique) qui ne crée rien ; `/reports` est l'analyse détaillée par pays et par type, avec filtres multi-critères et exports PDF/Excel officiels. Aucun export n'est généré depuis `/accounting`.
+
+**Frontend** : `/accounting` protégé par `RoleGuard` sur les trois rôles financiers, onglets de période + intervalle personnalisé, KPI cards cliquables, bar charts CSS, alertes cliquables, tableaux récents, skeleton/error/empty states, bouton « Actualiser », debounce 300 ms, polling 60 s mis en pause lorsque l'onglet est inactif. Liens croisés depuis `/payments`, `/reports` et `/admin/users`.
+
+---
+
+### Public (sans auth, 20 req/min/IP et 60 req/min/registration_id)
 
 | Méthode | Route | Description |
 |---|---|---|
-| GET | `/api/public/participants/:token` | Fiche : identité, statut des 5 paiements (`paid`/`partial`/`none`/`not_applicable`), repas du jour, hébergement. 404 neutre `invalid_token` si token invalide ou révoqué. **Aucun montant, reçu, coordonnée ou note interne.** |
+| GET | `/api/public/participants/scan/:registration_id` | Fiche : identité, statut des 5 paiements (`paid`/`partial`/`none`/`not_applicable`), repas du jour, hébergement. Format `/^[A-Z0-9][A-Z0-9-]{1,30}$/i` sinon 400 `invalid_format`. 404 neutre `invalid_registration` si ID inconnu **ou** QR révoqué. 429 `rate_limit_exceeded` si l'IP **ou** l'ID dépasse sa limite. **Aucun montant, reçu, coordonnée ou note interne.** |
 
 ### Placeholders (JWT requis)
 
@@ -489,23 +530,33 @@ Le jaune utilise un texte foncé et l'orange un orange foncé pour garantir un c
 
 ---
 
-## 8. Génération des QR codes — comportement clé
+## 8. Génération des QR codes — URL par registration_id
 
-1. `generateQrToken()` crée un token aléatoire de 32 octets en `base64url` ; seul son hash SHA-256 est stocké dans `members.qr_token_hash`.
-2. `buildScanUrl(token)` → `${PUBLIC_BASE_URL}/participant/scan/${token}` ; PNG 600 px, marge 2, correction `H`.
-3. Le PNG est uploadé dans le bucket privé `qr-codes/{member_id}.png` (upsert).
-4. **Réutilisation obligatoire** : si un QR est actif, le PNG existant est téléchargé depuis Storage et renvoyé tel quel — le token n'est jamais régénéré, donc la carte imprimée reste valide. Si le fichier manque, l'API renvoie `409 qr_png_missing` et demande une révocation explicite.
-5. `POST /api/qr/revoke` pose `qr_token_revoked_at`, supprime le PNG et rend le token invalide. La génération suivante crée un nouveau token et écrase l'ancien hash.
-6. Le scan public compare `SHA256(token)` au hash stocké, avec `qr_token_revoked_at IS NULL`, sous rate-limit strict.
+L'ancien token opaque (`/participant/scan/{token}`) a été **supprimé** : les QR déjà imprimés avec ce format sont invalides et doivent être régénérés. Aucun secret n'est plus créé.
 
-Le frontend affiche une notice explicite sur cette réutilisation, les badges `QR actif` / `Pas de QR` / `QR révoqué`, une barre d'action sticky avec téléchargement PNG (1) ou ZIP (N), et une confirmation avant révocation.
+1. `buildScanUrl(member_id)` → `${PUBLIC_BASE_URL}/scan/{member_id}` (encodé avec `encodeURIComponent`).
+2. `generateQrPngBuffer(member_id)` produit un PNG 600 px, marge 2, correction `H`. **Les octets sont déterministes** : deux générations pour le même ID donnent exactement le même fichier.
+3. Le PNG est uploadé dans le bucket privé `qr-codes/{uuid-interne}.png` avec `upsert: true`.
+4. `qr_token_hash` n'est plus utilisé : laissé à NULL, conservé pour compatibilité (voir `database/migrations/006_deprecate_qr_token_hash.sql`, sans `DROP`).
+5. `qr_token_revoked_at` est la seule source de vérité : `NULL` = actif, `NOT NULL` = révoqué. `MEMBERDTO.has_active_qr` en est dérivé.
+6. `POST /api/qr/revoke` pose l'horodatage et supprime le PNG ; le scan renvoie alors 404 neutre. `POST /api/qr/reactivate` remet l'horodatage à NULL et régénère le PNG identique. `POST /api/qr/generate` refuse un membre révoqué avec `409 qr_revoked` sauf `{unrevoke:true}` (rôles `admin`/`member_manager`).
+7. La lecture publique cherche le membre avec `UPPER(member_id) = UPPER(:param)` (via `ilike` sans joker), puis ne renvoie que des statuts.
 
-**Erreur `409 qr_png_missing`** : elle ne se produit que si le PNG a été supprimé manuellement du bucket `qr-codes` alors que le hash est encore actif. Procédure de résolution :
+Le frontend affiche les badges `QR actif` / `QR révoqué`, l'URL publique tronquée avec bouton « Copier », une barre d'action sticky avec téléchargement PNG (1) ou ZIP (N), la révocation et la réactivation (admin). La route frontend est `/scan/:registration_id` ; les messages d'erreur sont « Identifiant invalide. » (400), « QR code invalide ou révoqué. » (404) et « Trop de scans, réessayez dans une minute. » (429).
 
-1. `POST /api/qr/revoke` avec `{member_ids:["<uuid>"]}` (ou le bouton « Révoquer le QR » de la fiche).
-2. `POST /api/qr/generate` avec `{member_ids:["<uuid>"]}` pour créer un nouveau token et un nouveau PNG.
+**URL publique (`GET /api/members/:id/public-url`)** : reconstruite de façon déterministe depuis `member_id`, sans token ni décodage de PNG. Elle renvoie `{public_url, active}`. L'accès reste limité à `admin`/`member_manager` à des fins d'audit.
 
-**URL publique (`GET /api/members/:id/public-url`)** : le token clair n'étant pas persisté, le backend relit le PNG dans le Storage et vérifie son hash avant de renvoyer l'URL. Cette URL contient le token en clair : elle est volontairement réservée à `admin`/`member_manager`, n'est pas journalisée par l'application et **ne doit pas être loggée par un proxy inverse** (désactiver les logs de query/URL sur cette route ou les masquer).
+### Analyse d'impact sécurité — perte de l'obscurité du token
+
+Le `registration_id` est **devinable** et figure sur la carte : ce n'est pas un secret. Le compromis est compensé par :
+
+- **Rate-limit par ID** : 60 req/min/registration_id, toutes IP confondues — un attaquant répartissant ses requêtes sur plusieurs IP ne peut pas énumérer `KYK-001`, `KYK-002`… ;
+- **Rate-limit par IP** : 20 req/min, y compris lorsque l'ID est propre ;
+- **Fiche minimale** : statuts de paiement uniquement (aucun montant, reçu, coordonnée, note interne ou repas passé) ;
+- **Audit `public_scan`** : `{registration_id, ua_hash (8 hex de SHA-256 du user-agent), timestamp}`, **aucune IP stockée** ; alerte « > 100 scans/h par ID » prévue en Phase 10 (non bloquante) ;
+- **Révocation effective** : une carte perdue est retirée immédiatement (404), et la réactivation reste une décision explicite d'administrateur.
+
+La fiche publique est donc accessible à quiconque connaît le `member_id` tant que le QR est actif : la protection repose sur le peu d'informations exposées, les deux rate-limits et la révocation.
 
 ---
 
@@ -541,17 +592,17 @@ Aucune instance réelle n'est fournie dans ce dépôt : les tests manuels ci-des
 2. Login compte désactivé ⇒ « Votre compte a été désactivé. »
 3. Login sans rôle ⇒ « Aucun rôle attribué à votre compte. »
 4. Création staff + 2 rôles, édition des rôles, désactivation/réactivation (le dernier admin ne peut pas être retiré/désactivé).
-5. `/admin/qr-codes` : 1 membre ⇒ PNG `{member_id}.png` ; re-téléchargement ⇒ QR identique ; 3 membres ⇒ ZIP avec 3 PNG ; révocation ⇒ badge orange, ancien token ⇒ 404, régénération ⇒ nouveau token valide.
-6. Scan public valide sans login ; token invalide ou révoqué ⇒ « QR code invalide ou révoqué. »
-7. Repas du jour calculés dans `Africa/Algiers` ; 31 appels rapides ⇒ 429.
-8. Aucun montant dans la réponse publique, aucun token/hash dans les logs ou `audit_logs`, aucune clé `service_role` dans le bundle frontend.
+5. `/admin/qr-codes` : 1 membre ⇒ PNG `{member_id}.png` ; re-téléchargement ⇒ octets identiques ; 3 membres ⇒ ZIP avec 3 PNG ; révocation ⇒ badge orange et `/scan/{member_id}` ⇒ 404 ; réactivation (admin) ⇒ badge vert et scan valide.
+6. Scan public `/scan/KYK-001` valide sans login ; ID invalide ⇒ « Identifiant invalide. » ; ID inconnu ou révoqué ⇒ « QR code invalide ou révoqué. » ; 21ᵉ appel rapide ⇒ 429.
+7. Repas du jour calculés dans `Africa/Algiers` ; 61 appels sur le même ID depuis plusieurs IP ⇒ 429 (compteur par ID).
+8. Aucun montant dans la réponse publique, aucune IP ni token dans `audit_logs`, aucune clé `service_role` dans le bundle frontend.
 9. Création manuelle d'un membre ⇒ `has_active_qr=true` et PNG présent dans `qr-codes/{uuid}.png` ; re-téléchargement depuis `/admin/qr-codes` ⇒ octets identiques.
 10. Édition d'un membre (nom, pays, rôle) ⇒ mise à jour + audit `member_updated` ; création avec un `member_id` existant ⇒ 409 `member_id_exists`.
 11. Liste filtrée par pays seul, rôle seul, les deux, recherche ID et recherche nom partielle ; URL mise à jour (`?country=dz&role=athlete&search=...`) et partageable.
 12. Export du modèle ⇒ fichier `.xlsx` ouvrable dans Excel/LibreOffice avec les colonnes Format A, un exemple et l'onglet `Instructions`.
 13. Import conforme (5 lignes) ⇒ preview correcte puis confirm ⇒ 5 membres + QR générés ; import avec pays inconnu + rôle invalide ⇒ erreurs listées et seules les lignes valides insérées.
 14. Import avec doublon interne ou ID déjà en base ⇒ rapport correspondant et insertion unique ; modification du fichier entre preview et confirm ⇒ 400 `hash_mismatch` ; preview expiré (15 min) ⇒ 400 `expired`.
-15. Fiche membre ⇒ « Voir la fiche publique » ouvre le scan ; révocation ⇒ badge « Révoqué », ancien token invalide, régénération ⇒ nouveau QR valide. Aucun token ni hash dans les logs backend ni dans les réponses API (sauf PNG binaire et URL de `/public-url`).
+15. Fiche membre ⇒ « Voir la fiche publique » ouvre `/scan/{member_id}` ; révocation ⇒ badge « Révoqué » et 404 ; réactivation (admin) ⇒ QR à nouveau valide. Aucun secret dans les logs backend ni dans les réponses API (sauf PNG binaire et URL déterministe de `/public-url`).
 
 ### Checklist Phase 3 — Hébergement (F.1 à F.16)
 
@@ -670,16 +721,30 @@ Aucune instance réelle n'est fournie dans ce dépôt : les tests manuels ci-des
 11. Audits : `report_financial_generated` et `report_financial_exported` présents dans `audit_logs` avec filtres et agrégats uniquement (aucun montant ligne par ligne).
 12. `grep` dans `backend/src/modules/reports` : aucun `INSERT`/`UPDATE`/`DELETE`, aucun `withTransaction`, aucun `resolveExpectedAmount` recalculé localement (seul `resolveExpectedAmountMatrix` est appelé) ; URL `/reports` partageable, bouton « Générer » obligatoire, impression A4 paysage sans filtres ni boutons.
 
+### Checklist Phase 9 — Comptabilité (10 points)
+
+1. **Accès** : `admin`, `finance_manager` et `cashier` voient le menu « Comptabilité », le dashboard et reçoivent 200 sur `/api/accounting/dashboard`. `member_manager`, `catering_manager` et `accommodation_manager` n'ont pas le menu et reçoivent 403.
+2. **Données vides** : avant tout paiement, tous les KPI sont à 0, le message « Aucune transaction sur cette période. » s'affiche et `alerts=[]`.
+3. **Données réelles** : `total_received` = `SUM(allocations validées)`, `total_cancelled` = somme des `total_amount` annulés, les compteurs de transactions/reçus sont cohérents, `members_paid + members_partial + members_unpaid` = nombre de membres avec tarif applicable, et les agrégats par type/pays concordent avec `/reports`.
+4. **Périodes** : « Aujourd'hui » (journée `Africa/Algiers`), « Cette semaine » (lundi → aujourd'hui), « Ce mois » (1er → aujourd'hui), « Tout » (aucun filtre) et « Personnalisé » (dates inclusives) renvoient les bornes attendues dans `period`.
+5. **Alertes** : créer 4 annulations dans la journée ⇒ `many_cancellations_today` ; un paiement > 500 000 DZD ⇒ `large_transaction` ; un surpaiement ⇒ `surplus_payment` ; un reçu annulé ⇒ `receipt_cancelled_today`. Chaque clic mène à la page liée.
+6. **Transactions récentes** : 10 lignes maximum, tri `created_at desc`, clic sur une ligne ⇒ `/payments/transactions/:id`.
+7. **Annulations récentes** : 5 lignes maximum, tri `cancelled_at desc`, motif visible, clic ⇒ détail avec badge « Annulée ». Le caissier ne voit que 50 caractères du motif.
+8. **Performance** : avec 500+ membres et 1 000+ transactions, premier chargement < 2 s ; second appel dans les 5 min servi par le cache.
+9. **Invalidation** : charger le dashboard, créer un paiement, recharger ⇒ les KPI reflètent immédiatement la mutation (cache vidé après COMMIT). Vérifier idem après annulation et génération/annulation de reçu.
+10. **Polling** : page ouverte 2 min ⇒ rafraîchissement automatique toutes les 60 s ; passage sur un autre onglet ⇒ pause ; retour ⇒ reprise immédiate. Le bouton « Actualiser » fonctionne aussi manuellement.
+
 ---
 
 ## 11. Sécurité
 
 - Helmet + CORS limité à `FRONTEND_URL`, corps JSON limité à 1 Mo.
 - Zod valide toutes les entrées ; erreurs Zod ⇒ 400 avec détails, erreurs inattendues ⇒ 500 générique en production (stack uniquement en dev).
-- Le rate-limit public est appliqué avant toute lecture en base.
-- `AppError` transporte un code stable (`forbidden`, `account_disabled`, `invalid_token`, `last_admin`, …) que le frontend traduit.
-- Aucune journalisation de token QR (clair ou hash) ; les détails d'audit contiennent uniquement des IDs, emails et rôles (ou des compteurs pour les imports).
-- L'URL renvoyée par `/api/members/:id/public-url` contient le token : accès restreint à `admin`/`member_manager`, aucun log applicatif, précautions de proxy documentées au § 8.
+- Deux rate-limits publics sont appliqués avant toute lecture en base : 20 req/min/IP et 60 req/min/registration_id.
+- `AppError` transporte un code stable (`forbidden`, `account_disabled`, `invalid_format`, `invalid_registration`, `rate_limit_exceeded`, `qr_revoked`, `last_admin`, …) que le frontend traduit.
+- Aucun token QR n'existe plus ; `qr_token_hash` est déprécié et n'est plus lu ni écrit. Les détails d'audit contiennent uniquement des IDs, emails et rôles (ou des compteurs).
+- L'audit `public_scan` ne stocke aucune IP : seulement `registration_id`, un hash tronqué du user-agent et un timestamp (RGPD).
+- L'URL renvoyée par `/api/members/:id/public-url` est déterministe et sans secret ; l'accès reste restreint à `admin`/`member_manager`.
 - `DATABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` restent dans `backend/.env` ; le pool `pg` n'est utilisé que côté serveur et n'exécute aucune désactivation de RLS.
 - Hébergement : toutes les écritures sont derrière `requireRole('admin','accommodation_manager')` (suppressions physiques : `admin` seul) ; les lectures exigent un JWT mais aucune route n'est publique.
 - La transaction d'affectation verrouille la chambre et l'affectation active du membre avant toute écriture ; la capacité est relue sous verrou dans la même transaction, ce qui empêche les dépassements concurrents.

@@ -63,11 +63,10 @@ export const memberService = {
     await api.post(`/members/${encodeURIComponent(id)}/revoke-qr`);
   },
 
-  async getPublicUrl(id: string): Promise<string> {
-    const { data } = await api.get<PublicUrlResponse>(
-      `/members/${encodeURIComponent(id)}/public-url`,
-    );
-    return data.public_url;
+  getPublicUrl(id: string): Promise<PublicUrlResponse> {
+    return api
+      .get<PublicUrlResponse>(`/members/${encodeURIComponent(id)}/public-url`)
+      .then((res) => res.data);
   },
 
   importPreview(file: File): Promise<ImportPreviewResponse> {

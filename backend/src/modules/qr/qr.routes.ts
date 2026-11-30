@@ -5,7 +5,7 @@ import { MEMBER_ROLES } from '../../domain/roles';
 import { authenticate, currentUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/requireRole';
 import { logAudit } from '../../services/audit.service';
-import { ensureMemberQr, revokeMemberQr } from '../../services/qr.service';
+import { ensureMemberQr, revokeMemberQr, unrevokeMemberQr } from '../../services/qr.service';
 import { supabaseAdmin } from '../../services/supabaseAdmin';
 import { AppError, badRequest } from '../../types/errors';
 import { asyncHandler } from '../../utils/asyncHandler';
@@ -15,14 +15,25 @@ export const qrRouter = Router();
 
 qrRouter.use(authenticate, requireRole('admin', 'member_manager'));
 
+const noDuplicateIds = <T extends { member_ids: string[] }>(value: T): boolean =>
+  new Set(value.member_ids).size === value.member_ids.length;
+
+const duplicateIdsIssue = {
+  message: 'Un member_id UUID ne doit pas être dupliqué.',
+  path: ['member_ids'] as [string],
+};
+
 const memberIdsSchema = z
+  .object({ member_ids: z.array(z.uuid()).min(1).max(500) })
+  .refine(noDuplicateIds, duplicateIdsIssue);
+
+/** `unrevoke` est un opt-in explicite : réactive un QR révoqué lors de la génération. */
+const generateSchema = z
   .object({
     member_ids: z.array(z.uuid()).min(1).max(500),
+    unrevoke: z.boolean().optional(),
   })
-  .refine((value) => new Set(value.member_ids).size === value.member_ids.length, {
-    message: 'Un member_id UUID ne doit pas être dupliqué.',
-    path: ['member_ids'],
-  });
+  .refine(noDuplicateIds, duplicateIdsIssue);
 
 const listQuerySchema = z.object({
   country_id: z.coerce.number().int().optional(),
@@ -60,7 +71,7 @@ qrRouter.post(
   '/generate',
   asyncHandler(async (req, res) => {
     const actor = currentUser(req);
-    const { member_ids } = memberIdsSchema.parse(req.body);
+    const { member_ids, unrevoke } = generateSchema.parse(req.body);
     const memberLabels = await validateMemberIds(member_ids);
 
     await logAudit({
@@ -72,7 +83,7 @@ qrRouter.post(
 
     if (member_ids.length === 1) {
       const id = member_ids[0]!;
-      const png = await ensureMemberQr(id);
+      const png = await ensureMemberQr(id, { unrevoke });
       res.setHeader('Content-Type', 'image/png');
       res.setHeader(
         'Content-Disposition',
@@ -100,7 +111,7 @@ qrRouter.post(
 
     try {
       for (const id of member_ids) {
-        const png = await ensureMemberQr(id);
+        const png = await ensureMemberQr(id, { unrevoke });
         archive.append(png, { name: `${safeFilename(memberLabels.get(id) ?? id)}.png` });
       }
       await archive.finalize();
@@ -132,6 +143,28 @@ qrRouter.post(
     });
 
     res.json({ revoked: member_ids.length });
+  }),
+);
+
+qrRouter.post(
+  '/reactivate',
+  asyncHandler(async (req, res) => {
+    const actor = currentUser(req);
+    const { member_ids } = memberIdsSchema.parse(req.body);
+    const memberLabels = await validateMemberIds(member_ids);
+
+    for (const id of member_ids) {
+      await unrevokeMemberQr(id);
+    }
+
+    await logAudit({
+      actorId: actor.id,
+      action: 'qr_reactivated',
+      entityTable: 'members',
+      details: { member_ids: [...memberLabels.values()] },
+    });
+
+    res.json({ reactivated: member_ids.length });
   }),
 );
 
@@ -191,7 +224,8 @@ qrRouter.get(
         last_name: row.last_name,
         country: countryMap.get(row.country_id as number) ?? null,
         role: row.role,
-        has_active_qr: row.qr_token_hash !== null && row.qr_token_revoked_at === null,
+        // `qr_token_hash` est déprécié : la révocation est l'unique source de vérité.
+        has_active_qr: row.qr_token_revoked_at === null,
         qr_revoked_at: row.qr_token_revoked_at,
       }));
 

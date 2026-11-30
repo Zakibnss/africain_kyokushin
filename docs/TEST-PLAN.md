@@ -45,7 +45,7 @@ Notes :
 | **C.4** | Paiement individuel : atomicité transaction/allocation, rollback sur erreur, `override` admin seulement | `backend/tests/c4-individual-payment-atomicity.test.ts` — `npm test` | **Exécuté localement (succès)** | 4 tests Vitest ; `withTransaction` sur les trois écritures critiques |
 | **C.5** | Matrice de permissions : 14 endpoints × 6 rôles, JWT obligatoire, 403 ciblés | `backend/tests/c5-permissions.test.ts` — `npm test` | **Exécuté localement (succès)** | **43 tests standalone** (14×3 + 1), `supertest` sans base |
 | **C.6** | Matrice RLS : 14 tables, policies/grants, RPC `SECURITY DEFINER` verrouillée, bucket `receipts` privé | `backend/tests/c6-rls-matrix.test.ts` + § 3 ci-dessous | Test statique **exécuté localement (succès)** ; validation RLS dynamique **à exécuter sur Supabase réel** | 5 tests statiques + preuves SQL du § 3 consignées dans `CONFORMITY-REPORT.md` |
-| **C.7** | QR : réutilisation du PNG sans régénération de token, révocation invalide le token et supprime le PNG, fiche publique sans montant | `backend/tests/c7-qr-reuse.test.ts` — `npm test` | **Exécuté localement (succès)** | 5 tests Vitest ; complément bout-en-bout **à exécuter sur Supabase réel** |
+| **C.7** | QR : URL déterministe `/scan/{registration_id}`, PNG identique, révocation ⇒ 404 neutre, réactivation, fiche publique sans montant | `backend/tests/c7-qr-reuse.test.ts`, `public-scan.test.ts`, `qr-revoke-reactivate.test.ts` — `npm test` | **Exécuté localement (succès)** | 8 + 7 + 2 tests Vitest ; rate-limit IP (20/min) et ID (60/min) couverts ; complément bout-en-bout **à exécuter sur Supabase réel** |
 | **C.8** | Reçus : uniquement pour prestations payées, `no_payable_types`, transaction annulée, `receipt_already_issued`, réémission | `backend/tests/c8-receipts.test.ts` + `coverage-receipts.test.ts` — `npm test` | **Exécuté localement (succès)** ; checklist Phase 6 du README **à exécuter sur Supabase réel** | 4 tests C.8 + tests de couverture ; URL signée 1 h, bucket `receipts` privé, aucun `DELETE` |
 | **C.9** | Rapports : transactions `validated` uniquement, `cancelled` exclu, `summary.total_remaining = expected - received`, arrondi DZD unique | `backend/tests/c9-report-consistency.test.ts` — `npm test` | **Exécuté localement (succès)** ; checklist Phase 8 du README **à exécuter sur Supabase réel** | 3 tests Vitest + cohérence `/reports` ↔ `/payments/status` ↔ `member_payment_totals` |
 | **C.10** | Statuts : `resolveExpectedAmountMatrix`, `computeTypeStatus`, `computeGlobalStatus` (source de vérité unique) | `backend/tests/c10-status-consistency.test.ts` — `npm test` | **Exécuté localement (succès)** ; checklist Phase 7 du README **à exécuter sur Supabase réel** | 5 tests Vitest ; aucun statut recalculé dans le frontend |
@@ -136,8 +136,10 @@ Dans le SQL Editor, `auth.uid()` est NULL : les policies liées aux rôles appli
 | Profil | Vérification | Résultat attendu |
 |---|---|---|
 | `anon` (clé anon, aucun JWT) | `GET /api/members`, `GET /api/reports/financial` | 401 |
-| `anon` | `GET /api/public/participants/<token valide>` | 200, statuts seulement, aucun montant |
-| `anon` | `GET /api/public/participants/<token révoqué ou inconnu>` | 404 neutre `invalid_token` |
+| `anon` | `GET /api/public/participants/scan/<registration_id actif>` | 200, statuts seulement, aucun montant, audit `public_scan` sans IP |
+| `anon` | `GET /api/public/participants/scan/<registration_id révoqué ou inconnu>` | 404 neutre `invalid_registration` |
+| `anon` | `GET /api/public/participants/scan/!!invalid!!` | 400 `invalid_format` |
+| `anon` | 21ᵉ appel rapide depuis une IP / 61ᵉ appel sur le même ID depuis 3 IP | 429 `rate_limit_exceeded` |
 | Authentifié sans `app_role` | toute route protégée | 403 + message « Aucun rôle assigné » |
 | `admin` | toutes les routes de la matrice C.5 | 200 partout |
 | `member_manager` | `/members` en écriture, `/payments/status` en lecture ; `/payments/individual` | 200 / 200 / 403 |
@@ -164,6 +166,18 @@ Une fois C.1 → C.10 validés localement et la matrice RLS du § 3 validée :
 7. Émettre un reçu pour une prestation payée ; vérifier `400 no_payable_types` sur une prestation non payée.
 8. Annuler une transaction sans reçu lié ; vérifier qu'elle disparaît des rapports mais reste dans l'historique.
 9. Générer `/api/reports/financial` et les exports XLSX/PDF ; vérifier `summary.total_remaining = expected - received`, arrondi DZD unique.
-10. Révoquer un QR : ancien token ⇒ 404 neutre, PNG supprimé du bucket privé, nouvelle génération ⇒ nouveau token.
+10. Révoquer un QR : `/scan/{member_id}` ⇒ 404 neutre, PNG supprimé du bucket privé, `/qr/generate` ⇒ 409 `qr_revoked` ; `/qr/reactivate` ⇒ 200, scan de nouveau valide et PNG régénéré à l'identique.
+
+### 4.1 Checklist scan public (D.1 / D.3 / D.6)
+
+| Référence | Action | Résultat attendu |
+|---|---|---|
+| D.1 | Scanner le PNG téléchargé (URL de la forme `http://<hôte>:5173/scan/KYK-001`) | Fiche publique avec nom, ID, pays, rôle, statuts de paiement, repas du jour et hébergement |
+| D.1 | Ouvrir `/scan/kyk-001` en minuscules | 200, même fiche (comparaison case-insensitive) |
+| D.3 | Ouvrir `/scan/KYK-999` puis `/scan/!!invalid!!` | 404 `invalid_registration` puis 400 `invalid_format`, messages neutres côté UI |
+| D.6 | Révoquer `KYK-001`, rouvrir `/scan/KYK-001`, puis réactiver en tant qu'admin | 404 neutre, puis 200 ; badge « QR révoqué » puis « QR actif » |
+| D.6 | 21 appels depuis une IP, puis 61 appels sur le même ID depuis 3 IP différentes | 429 dans les deux cas, y compris avec une IP propre pour le second cas |
+
+Vérifier dans `audit_logs` que chaque scan a créé une ligne `public_scan` avec `details = {registration_id, ua_hash, timestamp}` et **aucune IP**.
 
 Ce scénario est **à exécuter sur Supabase réel** : il couvre les effets de bord (Storage, RLS, transactions, audits) que les tests unitaires ne peuvent pas reproduire.

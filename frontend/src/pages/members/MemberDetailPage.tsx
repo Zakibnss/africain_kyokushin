@@ -24,6 +24,7 @@ export function MemberDetailPage(): React.JSX.Element {
   const queryClient = useQueryClient();
   const { hasAnyRole } = useAuth();
   const canManage = hasAnyRole(['admin', 'member_manager']);
+  const canReactivate = hasAnyRole(['admin']);
   const canViewPaymentStatus = hasAnyRole([
     'admin',
     'cashier',
@@ -51,8 +52,15 @@ export function MemberDetailPage(): React.JSX.Element {
     enabled: Boolean(id),
   });
 
+  const publicUrlQuery = useQuery({
+    queryKey: ['member-public-url', id],
+    queryFn: () => memberService.getPublicUrl(id),
+    enabled: Boolean(id) && canManage,
+  });
+
   const refresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: ['member', id] });
+    void queryClient.invalidateQueries({ queryKey: ['member-public-url', id] });
     void queryClient.invalidateQueries({ queryKey: ['members'] });
   };
 
@@ -86,23 +94,48 @@ export function MemberDetailPage(): React.JSX.Element {
   };
 
   const handleRegenerate = async (): Promise<void> => {
-    const hasActiveQr = member?.has_active_qr === true;
-    if (
-      hasActiveQr &&
-      !window.confirm('Régénérer le QR ? Le QR actuel sera révoqué et la carte imprimée deviendra invalide.')
-    ) {
-      return;
-    }
+    // L'URL est déterministe : régénérer ne change pas la carte imprimée.
+    // Si le QR est révoqué, on demande une réactivation explicite au backend.
+    const isRevoked = member?.qr_revoked_at != null;
     setBusy(true);
     try {
-      if (hasActiveQr) await memberService.revokeQr(id);
-      await qrService.downloadQrCodes([id]);
+      await qrService.downloadQrCodes([id], { unrevoke: isRevoked });
       refresh();
-      notify('success', 'Nouveau QR code généré et téléchargé.');
+      notify('success', isRevoked ? 'QR réactivé et téléchargé.' : 'QR téléchargé (URL inchangée).');
     } catch (error) {
-      notify('error', apiMessage(error, 'Génération impossible.'));
+      notify(
+        'error',
+        apiErrorCode(error) === 'qr_revoked'
+          ? 'QR révoqué : utilisez le bouton « Réactiver le QR ».'
+          : apiMessage(error, 'Génération impossible.'),
+      );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleReactivate = async (): Promise<void> => {
+    if (!window.confirm('Réactiver ce QR code ? La carte redeviendra valide.')) return;
+    setBusy(true);
+    try {
+      await qrService.reactivate([id]);
+      refresh();
+      notify('success', 'QR code réactivé.');
+    } catch (error) {
+      notify('error', apiMessage(error, 'Réactivation impossible.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyPublicUrl = async (): Promise<void> => {
+    const url = publicUrlQuery.data?.public_url;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      notify('success', 'URL publique copiée.');
+    } catch {
+      notify('error', 'Copie impossible.');
     }
   };
 
@@ -114,16 +147,17 @@ export function MemberDetailPage(): React.JSX.Element {
 
     setBusy(true);
     try {
-      const url = await memberService.getPublicUrl(id);
-      if (popup) popup.location.replace(url);
-      else window.open(url, '_blank', 'noopener,noreferrer');
+      const info = await memberService.getPublicUrl(id);
+      if (!info.active) {
+        popup?.close();
+        notify('error', 'QR révoqué : réactivez-le avant d\'ouvrir la fiche publique.');
+        return;
+      }
+      if (popup) popup.location.replace(info.public_url);
+      else window.open(info.public_url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       popup?.close();
-      if (apiErrorCode(error) === 'no_active_qr') {
-        notify('error', 'Aucun QR actif : générez-en un avant d\'ouvrir la fiche publique.');
-      } else {
-        notify('error', apiMessage(error, 'Impossible d\'obtenir l\'URL publique.'));
-      }
+      notify('error', apiMessage(error, 'Impossible d\'obtenir l\'URL publique.'));
     } finally {
       setBusy(false);
     }
@@ -237,25 +271,26 @@ export function MemberDetailPage(): React.JSX.Element {
               >
                 Générer le QR maintenant
               </button>
-              {member.has_active_qr && (
-                <>
+              {member.has_active_qr ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRevoke()}
+                  className="rounded-lg border border-orange-300 px-4 py-2 text-sm font-semibold text-orange-700 disabled:opacity-50"
+                >
+                  Révoquer le QR
+                </button>
+              ) : (
+                canReactivate && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleRegenerate()}
-                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+                    onClick={() => void handleReactivate()}
+                    className="rounded-lg border border-emerald-300 px-4 py-2 text-sm font-semibold text-emerald-700 disabled:opacity-50"
                   >
-                    Régénérer le QR
+                    Réactiver le QR
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleRevoke()}
-                    className="rounded-lg border border-orange-300 px-4 py-2 text-sm font-semibold text-orange-700 disabled:opacity-50"
-                  >
-                    Révoquer le QR
-                  </button>
-                </>
+                )
               )}
               <button
                 type="button"
@@ -271,9 +306,31 @@ export function MemberDetailPage(): React.JSX.Element {
               La gestion des QR codes est réservée aux administrateurs et gestionnaires de membres.
             </p>
           )}
+          <div className="mt-4">
+            <label htmlFor="public-url" className="block text-sm font-medium text-slate-700">
+              URL publique
+            </label>
+            <div className="mt-1 flex gap-2">
+              <input
+                id="public-url"
+                readOnly
+                value={publicUrlQuery.data?.public_url ?? ''}
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700"
+              />
+              <button
+                type="button"
+                disabled={!publicUrlQuery.data?.public_url}
+                onClick={() => void handleCopyPublicUrl()}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Copier
+              </button>
+            </div>
+          </div>
           <p className="mt-4 text-xs text-slate-500">
-            Un QR actif est réutilisé tel quel : la carte imprimée reste valide. L'URL publique est
-            réservée aux rôles autorisés et ne doit pas être journalisée par un proxy inverse.
+            L'URL publique est déterministe ({'/scan/{member_id}'}) : régénérer le PNG ne change pas
+            la carte imprimée. Le registration_id n'est pas un secret ; la protection repose sur le
+            rate-limit et la révocation.
           </p>
         </section>
 

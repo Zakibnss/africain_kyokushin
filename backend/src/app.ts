@@ -6,6 +6,7 @@ import { globalRateLimiter, securityHeaders } from './config/security';
 import { adminRouter } from './modules/admin/admin.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { getCountries } from './modules/members/members.controller';
+import { accountingRouter } from './modules/accounting';
 import { accommodationRouter } from './modules/accommodation';
 import { cateringRouter } from './modules/catering';
 import { membersRouter } from './modules/members';
@@ -42,15 +43,27 @@ app.use(
   }),
 );
 app.use(securityHeaders);
-app.use(cors({ origin: env.FRONTEND_URL, credentials: true }));
+app.use(
+  cors({
+    origin: env.FRONTEND_URL,
+    credentials: true,
+    // Nécessaire pour que le navigateur lise le nom de fichier des téléchargements
+    // (PNG QR, exports) renvoyés par Content-Disposition.
+    exposedHeaders: ['Content-Disposition'],
+  }),
+);
 app.use(express.json({ limit: '1mb' }));
 app.use(globalRateLimiter);
 
 app.get('/health', (_req, res) => {
-  res.status(200).json({ status: 'ok', service: 'kyokushin-event-manager', time: new Date().toISOString() });
+  const timestamp = new Date().toISOString();
+  res.status(200).json({ status: 'ok', service: 'kyokushin-event-manager', time: timestamp, timestamp });
 });
 
+// Le routeur est monté deux fois : /api (routes historiques /api/login, /api/me)
+// et /api/auth (URLs documentées /api/auth/login, /api/auth/me, /api/auth/logout).
 app.use('/api', authRouter);
+app.use('/api/auth', authRouter);
 // Raccourci utilisé par les formulaires (équivalent de /api/members/countries).
 app.get('/api/countries', authenticate, getCountries);
 app.use('/api/admin', adminRouter);
@@ -70,6 +83,7 @@ app.use('/api/payments', paymentsRouter);
 app.use('/api/receipts', receiptsRouter);
 app.use('/api/payment-status', paymentStatusRouter);
 app.use('/api/reports', reportsRouter);
+app.use('/api/accounting', accountingRouter);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'not_found', message: 'Route inconnue.' });

@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { participantService } from '../services/participantService';
 
-export function usePublicParticipant(token: string | undefined) {
+export function usePublicParticipant(registrationId: string | undefined) {
   const query = useQuery({
-    queryKey: ['public-participant', token],
-    queryFn: () => participantService.getParticipant(token ?? ''),
-    enabled: !!token,
+    queryKey: ['public-participant', registrationId],
+    queryFn: () => participantService.getParticipant(registrationId ?? ''),
+    enabled: !!registrationId,
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -15,7 +15,7 @@ export function usePublicParticipant(token: string | undefined) {
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     error: query.error,
-    isInvalidToken: participantService.isInvalidToken(query.error),
+    errorCode: participantService.errorCode(query.error),
     refetch: query.refetch,
   };
 }

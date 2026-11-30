@@ -1,6 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
-import jsQR from 'jsqr';
-import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
 import { env } from '../config/env';
 import { AppError, conflict, notFound } from '../types/errors';
@@ -9,30 +6,17 @@ import { supabaseAdmin } from './supabaseAdmin';
 
 export const QR_BUCKET = 'qr-codes';
 
-export interface QrTokenMaterial {
-  token: string;
-  hash: string;
+/**
+ * URL encodée dans le QR code. Le registration_id n'est PAS un secret :
+ * l'URL est déterministe et peut être reconstruite à tout moment.
+ */
+export function buildScanUrl(registrationId: string): string {
+  return `${env.PUBLIC_BASE_URL.replace(/\/$/, '')}/scan/${encodeURIComponent(registrationId)}`;
 }
 
-/** Token opaque 256 bits + son empreinte SHA-256 hexadecimal. */
-export function generateQrToken(): QrTokenMaterial {
-  const token = randomBytes(32).toString('base64url');
-  return { token, hash: hashToken(token) };
-}
-
-/** SHA-256 hex, utilisé pour la vérification publique. */
-export function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
-
-/** URL publique encodée dans le QR code. */
-export function buildScanUrl(token: string): string {
-  return `${env.PUBLIC_BASE_URL.replace(/\/$/, '')}/participant/scan/${token}`;
-}
-
-/** PNG 600px, marge 2, correction d'erreur H. */
-export async function generateQrPngBuffer(url: string): Promise<Buffer> {
-  return QRCode.toBuffer(url, {
+/** PNG 600px, marge 2, correction d'erreur H — octets identiques pour un même ID. */
+export async function generateQrPngBuffer(registrationId: string): Promise<Buffer> {
+  return QRCode.toBuffer(buildScanUrl(registrationId), {
     type: 'png',
     width: 600,
     margin: 2,
@@ -40,21 +24,21 @@ export async function generateQrPngBuffer(url: string): Promise<Buffer> {
   });
 }
 
-function storagePath(memberId: string): string {
-  return `${memberId}.png`;
+/** Le bucket est indexé par registration_id, pas par l'UUID interne. */
+function storagePath(registrationId: string): string {
+  return `${registrationId}.png`;
 }
 
 interface MemberQrRow {
   id: string;
   member_id: string;
-  qr_token_hash: string | null;
   qr_token_revoked_at: string | null;
 }
 
 async function loadMember(memberId: string): Promise<MemberQrRow> {
   const { data, error } = await supabaseAdmin
     .from('members')
-    .select('id, member_id, qr_token_hash, qr_token_revoked_at')
+    .select('id, member_id, qr_token_revoked_at')
     .eq('id', memberId)
     .maybeSingle();
 
@@ -67,124 +51,79 @@ async function loadMember(memberId: string): Promise<MemberQrRow> {
   return data as MemberQrRow;
 }
 
+export interface EnsureMemberQrOptions {
+  /** Réactivation explicite (admin) : autorise la génération sur un QR révoqué. */
+  unrevoke?: boolean;
+}
+
 /**
- * Garantit l'existence d'un QR actif pour un membre et renvoie son PNG.
+ * Génère le PNG déterministe du membre et l'uploade dans le bucket privé.
  *
- * RÈGLE CRITIQUE : le token en clair n'est jamais persisté. Si un QR actif
- * existe déjà, on réutilise le PNG stocké dans Supabase Storage plutôt que
- * de régénérer un token (ce qui invaliderait la carte physique déjà émise).
+ * `qr_token_revoked_at` est la seule source de vérité :
+ * - NULL      → QR actif, régénération identique autorisée (upsert) ;
+ * - NOT NULL  → QR révoqué, 409 `qr_revoked` sauf opt-in `unrevoke`.
+ *
+ * La colonne `qr_token_hash` est dépréciée : aucun secret n'est plus créé
+ * ni stocké (voir migration 006_deprecate_qr_token_hash.sql).
  */
-export async function ensureMemberQr(memberId: string): Promise<Buffer> {
+export async function ensureMemberQr(
+  memberId: string,
+  options: EnsureMemberQrOptions = {},
+): Promise<Buffer> {
   const member = await loadMember(memberId);
 
-  if (member.qr_token_hash && !member.qr_token_revoked_at) {
-    const { data: existing, error: downloadError } = await supabaseAdmin.storage
-      .from(QR_BUCKET)
-      .download(storagePath(memberId));
-
-    if (!downloadError && existing) {
-      return Buffer.from(await existing.arrayBuffer());
-    }
-
-    // Le hash est actif : régénérer produirait un token différent et rendrait
-    // l'ancienne carte invalide. On demande une révocation explicite.
-    throw conflict(
-      'qr_png_missing',
-      'QR actif mais fichier introuvable : révoquez le QR avant de le régénérer.',
-    );
+  if (member.qr_token_revoked_at && !options.unrevoke) {
+    throw conflict('qr_revoked', 'QR révoqué : réactivez-le avant de le régénérer.');
   }
 
-  const { token, hash } = generateQrToken();
-  const png = await generateQrPngBuffer(buildScanUrl(token));
-
-  const { error: updateError } = await supabaseAdmin
-    .from('members')
-    .update({ qr_token_hash: hash, qr_token_revoked_at: null })
-    .eq('id', memberId);
-
-  if (updateError) {
-    throw new AppError(500, 'database_error', 'Impossible d\'enregistrer le QR du membre.');
-  }
+  const png = await generateQrPngBuffer(member.member_id);
 
   const { error: uploadError } = await supabaseAdmin.storage
     .from(QR_BUCKET)
-    .upload(storagePath(memberId), png, {
+    .upload(storagePath(member.member_id), png, {
       contentType: 'image/png',
       upsert: true,
     });
 
   if (uploadError) {
-    // Rollback : on restaure l'état précédent pour autoriser une nouvelle
-    // tentative (aucun token en clair n'est conservé).
-    await supabaseAdmin
-      .from('members')
-      .update({
-        qr_token_hash: member.qr_token_hash ?? null,
-        qr_token_revoked_at: member.qr_token_revoked_at ?? null,
-      })
-      .eq('id', memberId);
     throw new AppError(500, 'storage_error', 'Impossible de stocker le PNG du QR code.');
+  }
+
+  if (member.qr_token_revoked_at && options.unrevoke) {
+    const { error: updateError } = await supabaseAdmin
+      .from('members')
+      .update({ qr_token_revoked_at: null })
+      .eq('id', memberId);
+
+    if (updateError) {
+      throw new AppError(500, 'database_error', 'Impossible de réactiver le QR du membre.');
+    }
   }
 
   return png;
 }
 
+export interface MemberQrPublicUrl {
+  public_url: string;
+  active: boolean;
+}
+
 /**
- * URL publique d'un QR actif, pour un usage admin contrôlé uniquement.
- *
- * Le token n'étant jamais persisté en clair, on le relit depuis le PNG stocké
- * dans le bucket privé, puis on vérifie que son hash correspond au hash actif.
- * Seule l'URL complète est renvoyée (elle contient intrinsèquement le token),
- * jamais le token comme champ séparé, jamais de journalisation.
+ * URL publique contrôlée (admin/member_manager uniquement côté route).
+ * Aucun secret à masquer, mais l'état de révocation est renvoyé pour que
+ * l'UI n'ouvre pas une fiche qui répondra 404.
  */
-export async function getActiveQrPublicUrl(memberId: string): Promise<string> {
+export async function getMemberQrPublicUrl(memberId: string): Promise<MemberQrPublicUrl> {
   const member = await loadMember(memberId);
-  if (!member.qr_token_hash || member.qr_token_revoked_at) {
-    throw notFound('no_active_qr', 'Aucun QR actif pour ce membre.');
-  }
-
-  const { data, error } = await supabaseAdmin.storage
-    .from(QR_BUCKET)
-    .download(storagePath(memberId));
-
-  if (error || !data) {
-    throw conflict('qr_png_missing', 'PNG du QR introuvable dans le stockage.');
-  }
-
-  let png: PNG;
-  try {
-    png = PNG.sync.read(Buffer.from(await data.arrayBuffer()));
-  } catch {
-    throw new AppError(500, 'qr_decode_failed', 'PNG du QR illisible.');
-  }
-
-  const decoded = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-  if (!decoded?.data) {
-    throw new AppError(500, 'qr_decode_failed', 'Impossible de relire le QR depuis le PNG.');
-  }
-
-  const token = tokenFromScanUrl(decoded.data);
-  if (!token || hashToken(token) !== member.qr_token_hash) {
-    throw conflict('qr_png_mismatch', 'Le QR stocké ne correspond pas au hash actif.');
-  }
-
-  return decoded.data;
+  return {
+    public_url: buildScanUrl(member.member_id),
+    active: member.qr_token_revoked_at === null,
+  };
 }
 
-/** Extrait le token d'une URL de scan, en refusant toute origine étrangère. */
-function tokenFromScanUrl(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.origin !== new URL(env.PUBLIC_BASE_URL).origin) return null;
-    const match = /^\/participant\/scan\/([^/]+)$/.exec(parsed.pathname);
-    return match ? decodeURIComponent(match[1]!) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Révoque le QR d'un membre : plus aucun scan possible avec l'ancien token. */
+/** Révoque le QR d'un membre : le scan public répond 404, quelle que soit l'IP. */
 export async function revokeMemberQr(memberId: string, actorId?: string): Promise<void> {
+  const member = await loadMember(memberId);
   const { data, error } = await supabaseAdmin
     .from('members')
     .update({ qr_token_revoked_at: new Date().toISOString() })
@@ -201,7 +140,7 @@ export async function revokeMemberQr(memberId: string, actorId?: string): Promis
 
   const { error: removeError } = await supabaseAdmin.storage
     .from(QR_BUCKET)
-    .remove([storagePath(memberId)]);
+    .remove([storagePath(member.member_id)]);
 
   if (removeError) {
     console.error('[qr] Suppression du PNG obsolète impossible :', removeError.message);
@@ -214,4 +153,13 @@ export async function revokeMemberQr(memberId: string, actorId?: string): Promis
     entityId: memberId,
     details: { member_id: memberId },
   });
+}
+
+/**
+ * Réactive un QR révoqué : remet `qr_token_revoked_at` à NULL et régénère le
+ * PNG (l'URL étant déterministe, le fichier est identique à l'original).
+ * L'audit de lot est écrit par la route `/api/qr/reactivate`.
+ */
+export async function unrevokeMemberQr(memberId: string): Promise<void> {
+  await ensureMemberQr(memberId, { unrevoke: true });
 }

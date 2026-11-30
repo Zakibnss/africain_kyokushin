@@ -5,6 +5,8 @@ import { useAuth } from '../hooks/useAuth';
 import type { AppRole } from '../types/auth';
 
 const NAV_ITEMS: Array<{ label: string; to: string; roles: AppRole[] }> = [
+  { label: 'Utilisateurs', to: '/admin/users', roles: ['admin'] },
+  { label: 'QR Codes', to: '/admin/qr-codes', roles: ['admin'] },
   { label: 'Membres', to: '/members', roles: ['admin', 'member_manager'] },
   { label: 'Hébergement', to: '/accommodation', roles: ['admin', 'accommodation_manager'] },
   {
@@ -24,8 +26,11 @@ const NAV_ITEMS: Array<{ label: string; to: string; roles: AppRole[] }> = [
     roles: ['admin', 'cashier', 'finance_manager'],
   },
   { label: 'Reçus', to: '/receipts', roles: ['admin', 'cashier', 'finance_manager'] },
-  { label: 'Comptabilité', to: '/accounting', roles: ['admin', 'finance_manager'] },
-  { label: 'Admin', to: '/admin/users', roles: ['admin'] },
+  {
+    label: 'Comptabilité',
+    to: '/accounting',
+    roles: ['admin', 'finance_manager', 'cashier'],
+  },
 ];
 
 function AppNav(): React.JSX.Element {

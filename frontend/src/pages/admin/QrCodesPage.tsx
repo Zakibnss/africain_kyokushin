@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useState } from 'react';
 import { QrMemberSelector } from '../../components/qr/QrMemberSelector';
 import { PageShell, Spinner, Toasts, type Toast, type ToastKind } from '../../components/ui';
+import { useAuth } from '../../hooks/useAuth';
 import { qrService } from '../../services/qrService';
 
 function apiMessage(error: unknown, fallback: string): string {
@@ -13,6 +14,8 @@ function apiMessage(error: unknown, fallback: string): string {
 
 export function QrCodesPage(): React.JSX.Element {
   const queryClient = useQueryClient();
+  const { hasAnyRole } = useAuth();
+  const isAdmin = hasAnyRole(['admin']);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -29,6 +32,16 @@ export function QrCodesPage(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['members'] });
     },
     onError: (error) => notify('error', apiMessage(error, 'Révocation impossible.')),
+  });
+
+  const reactivateMutation = useMutation({
+    mutationFn: (ids: string[]) => qrService.reactivate(ids),
+    onSuccess: (reactivated) => {
+      notify('success', `${reactivated} QR code(s) réactivé(s).`);
+      setSelectedIds([]);
+      void queryClient.invalidateQueries({ queryKey: ['members'] });
+    },
+    onError: (error) => notify('error', apiMessage(error, 'Réactivation impossible.')),
   });
 
   const handleDownload = async (): Promise<void> => {
@@ -52,16 +65,29 @@ export function QrCodesPage(): React.JSX.Element {
     if (confirmed) revokeMutation.mutate(selectedIds);
   };
 
+  const handleReactivate = (): void => {
+    if (selectedIds.length === 0) return;
+    const confirmed = window.confirm(
+      `Réactiver le QR code de ${selectedIds.length} membre(s) ? Les cartes redeviendront valides.`,
+    );
+    if (confirmed) reactivateMutation.mutate(selectedIds);
+  };
+
   return (
     <PageShell title="Gestion des QR Codes" subtitle="Génération, téléchargement et révocation">
       <Toasts toasts={toasts} onDismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
 
       <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-        Le QR contient une URL avec un token opaque. Si un membre possède déjà un QR actif, son
-        fichier est réutilisé sans régénérer le token (sa carte reste valide).
+        Le QR contient l'URL publique déterministe {'/scan/{member_id}'}. Le registration_id n'est pas
+        un secret : la protection repose sur les statuts seuls, le rate-limit par ID et par IP, et
+        la révocation. Une réactivation régénère un PNG identique.
       </div>
 
-      <QrMemberSelector selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds} />
+      <QrMemberSelector
+        selectedIds={selectedIds}
+        onSelectedIdsChange={setSelectedIds}
+        showPublicUrl
+      />
 
       <div className="sticky bottom-0 z-30 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 px-5 py-4 shadow-lg backdrop-blur">
         <span className="mr-auto font-medium text-slate-800">
@@ -75,6 +101,18 @@ export function QrCodesPage(): React.JSX.Element {
         >
           {revokeMutation.isPending ? 'Révocation…' : `Révoquer le QR (${selectedIds.length})`}
         </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleReactivate}
+            disabled={selectedIds.length === 0 || reactivateMutation.isPending}
+            className="rounded-lg border border-emerald-300 bg-white px-4 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {reactivateMutation.isPending
+              ? 'Réactivation…'
+              : `Réactiver le QR (${selectedIds.length})`}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void handleDownload()}

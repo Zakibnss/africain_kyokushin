@@ -1,6 +1,8 @@
+import type { QueryResultRow } from 'pg';
 import type { PaymentTypeCode } from '../../domain/roles';
 import { db } from '../../services/db';
-import { notFound } from '../../types/errors';
+import { supabaseAdmin } from '../../services/supabaseAdmin';
+import { AppError, notFound } from '../../types/errors';
 import { algiersDate } from '../../utils/time';
 
 /**
@@ -60,6 +62,33 @@ const numeric = (value: string | number | null | undefined): number => {
   return Number.isFinite(result) ? result : 0;
 };
 
+/**
+ * Certains environnements n'exposent pas l'hôte PostgreSQL direct
+ * (`DATABASE_URL`) mais uniquement l'API PostgREST Supabase. Les lectures de
+ * statut basculent alors automatiquement sur le client service_role, sans
+ * changer la règle métier ni les signatures exportées.
+ */
+function isDbTransportError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(
+    code ?? '',
+  );
+}
+
+async function rowsWithFallback<T extends QueryResultRow>(
+  sql: string,
+  params: unknown[],
+  fallback: () => Promise<T[]>,
+): Promise<T[]> {
+  try {
+    const { rows } = await db.query<T>(sql, params);
+    return rows;
+  } catch (error) {
+    if (!isDbTransportError(error)) throw error;
+    return fallback();
+  }
+}
+
 /** Règle de calcul partagée : une seule implémentation pour tout le backend. */
 function statusFromAmounts(expected: number, paid: number): PaymentStatusValue {
   if (expected === 0 && paid === 0) return 'not_applicable';
@@ -118,7 +147,7 @@ export async function resolveExpectedAmountMatrix(
   ];
   const date = algiersDate(atDate);
 
-  const { rows } = await db.query<RateRow>(
+  const rows = await rowsWithFallback<RateRow>(
     `SELECT r.id, pt.code, r.country_id, r.member_role::text AS member_role,
             r.amount, r.valid_from
        FROM public.payment_rates r
@@ -131,6 +160,41 @@ export async function resolveExpectedAmountMatrix(
         AND (r.country_id IS NULL OR r.country_id = ANY($3::bigint[]))
       ORDER BY r.valid_from DESC, r.id DESC`,
     [codeList, date, countryIds],
+    async () => {
+      const countryFilter =
+        countryIds.length > 0
+          ? `country_id.is.null,country_id.in.(${countryIds.join(',')})`
+          : 'country_id.is.null';
+      const { data, error } = await supabaseAdmin
+        .from('payment_rates')
+        .select('id, amount, country_id, member_role, valid_from, payment_types!inner(code, active)')
+        .eq('active', true)
+        .eq('payment_types.active', true)
+        .in('payment_types.code', codeList)
+        .lte('valid_from', date)
+        .or(`valid_to.is.null,valid_to.gte.${date}`)
+        .or(countryFilter)
+        .order('valid_from', { ascending: false })
+        .order('id', { ascending: false });
+
+      if (error) {
+        throw new AppError(500, 'database_error', 'Impossible de charger les tarifs.');
+      }
+      return (data ?? []).map((row) => {
+        const relation = row.payment_types as unknown as
+          | { code: string }
+          | Array<{ code: string }>;
+        const type = Array.isArray(relation) ? relation[0]! : relation;
+        return {
+          id: String(row.id),
+          code: type.code,
+          country_id: row.country_id === null ? null : String(row.country_id),
+          member_role: row.member_role,
+          amount: String(row.amount),
+          valid_from: row.valid_from,
+        } as RateRow;
+      });
+    },
   );
 
   const ratesByCode = new Map<string, RateRow[]>();
@@ -169,12 +233,28 @@ async function loadPaidAmounts(
   for (const id of memberIds) result.set(id, new Map());
   if (memberIds.length === 0 || codes.length === 0) return result;
 
-  const { rows } = await db.query<PaidRow>(
+  const rows = await rowsWithFallback<PaidRow>(
     `SELECT member_uuid, payment_type, amount_paid
        FROM public.member_payment_totals
       WHERE member_uuid = ANY($1::uuid[])
         AND payment_type = ANY($2::text[])`,
     [memberIds, [...new Set(codes)]],
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from('member_payment_totals')
+        .select('member_uuid, payment_type, amount_paid')
+        .in('member_uuid', memberIds)
+        .in('payment_type', [...new Set(codes)]);
+
+      if (error) {
+        throw new AppError(500, 'database_error', 'Impossible de charger les paiements.');
+      }
+      return (data ?? []).map((row) => ({
+        member_uuid: row.member_uuid,
+        payment_type: row.payment_type,
+        amount_paid: String(row.amount_paid),
+      })) as PaidRow[];
+    },
   );
 
   for (const row of rows) {
@@ -187,11 +267,26 @@ async function loadPaidAmounts(
 
 async function loadSubjects(memberIds: string[]): Promise<RateSubject[]> {
   if (memberIds.length === 0) return [];
-  const { rows } = await db.query<MemberRow>(
+  const rows = await rowsWithFallback<MemberRow>(
     `SELECT id, country_id, role::text AS role
        FROM public.members
       WHERE id = ANY($1::uuid[])`,
     [memberIds],
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from('members')
+        .select('id, country_id, role')
+        .in('id', memberIds);
+
+      if (error) {
+        throw new AppError(500, 'database_error', 'Impossible de charger les membres.');
+      }
+      return (data ?? []).map((row) => ({
+        id: row.id,
+        country_id: row.country_id === null ? null : String(row.country_id),
+        role: row.role,
+      })) as MemberRow[];
+    },
   );
   return rows.map((row) => ({
     id: row.id,

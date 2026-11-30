@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useAuth } from '../../hooks/useAuth';
@@ -294,6 +295,12 @@ export function UsersManagementPage(): React.JSX.Element {
       subtitle="Comptes staff, rôles et statut des comptes"
       actions={
         <div className="flex items-center gap-2">
+          <Link
+            to="/accounting"
+            className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-700 hover:bg-orange-100"
+          >
+            Comptabilité
+          </Link>
           <button
             type="button"
             onClick={() => setModal('create')}
