@@ -1,15 +1,17 @@
 # Dependencies
 node_modules/
 
-# Env
+# Env — aucun modèle d'environnement ne doit être versionné
 .env
 .env.local
 .env.*.local
-!.env.example
+.env.example
+.env.exmple
 **/.env
 **/.env.local
 **/.env.*.local
-!**/.env.example
+**/.env.example
+**/.env.exmple
 
 # Build
 dist/
