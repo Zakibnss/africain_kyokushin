@@ -6,7 +6,7 @@ const REFRESH_KEY = 'kyokushin.refresh_token';
 const EXPIRES_KEY = 'kyokushin.expires_at';
 
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:4000',
+  baseURL: '/api',
   timeout: 30_000,
 });
 
