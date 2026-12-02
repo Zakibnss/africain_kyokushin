@@ -152,7 +152,7 @@ export async function resolveExpectedAmountMatrix(
             r.amount, r.valid_from
        FROM public.payment_rates r
        JOIN public.payment_types pt ON pt.id = r.payment_type_id
-      WHERE pt.code = ANY($1::text[])
+      WHERE pt.code::text = ANY($1::text[])
         AND pt.active = true
         AND r.active = true
         AND $2::date >= r.valid_from
@@ -237,7 +237,7 @@ async function loadPaidAmounts(
     `SELECT member_uuid, payment_type, amount_paid
        FROM public.member_payment_totals
       WHERE member_uuid = ANY($1::uuid[])
-        AND payment_type = ANY($2::text[])`,
+        AND payment_type::text = ANY($2::text[])`,
     [memberIds, [...new Set(codes)]],
     async () => {
       const { data, error } = await supabaseAdmin

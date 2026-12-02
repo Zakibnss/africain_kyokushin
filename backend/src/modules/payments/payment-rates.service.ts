@@ -9,13 +9,15 @@ import type { CreateRateInput, ListRatesQuery, UpdateRateInput } from './payment
  * Aucune suppression physique : `DELETE /rates/:id` désactive seulement.
  */
 
+export type RateCurrency = 'DZD' | 'EUR';
+
 export interface PaymentRateDTO {
   id: number;
   payment_type: { code: string; label: string };
   country: { id: number; name: string; iso2: string } | null;
   member_role: MemberRole | null;
   amount: number;
-  currency: 'DZD';
+  currency: RateCurrency;
   valid_from: string;
   valid_to: string | null;
   active: boolean;
@@ -58,7 +60,7 @@ interface RateScope {
 
 const RATE_SELECT =
   'id, country_id, member_role, amount, currency, valid_from, valid_to, active, ' +
-  'payment_type:payment_types(code, label), country:countries(id, name, iso2)';
+  'payment_type:payment_types(id, code, label), country:countries(id, name, iso2)';
 
 function one<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
@@ -83,7 +85,7 @@ function mapRate(row: RateRow): PaymentRateDTO {
       : null,
     member_role: (row.member_role as MemberRole | null) ?? null,
     amount: Number(row.amount),
-    currency: row.currency.trim() as 'DZD',
+    currency: row.currency.trim() as RateCurrency,
     valid_from: row.valid_from,
     valid_to: row.valid_to ?? null,
     active: row.active === true,
@@ -203,7 +205,7 @@ export async function createRate(input: CreateRateInput): Promise<PaymentRateDTO
       country_id: countryId,
       member_role: input.member_role ?? null,
       amount: input.amount,
-      currency: 'DZD',
+      currency: input.currency ?? 'DZD',
       valid_from: validFrom,
       valid_to: validTo,
       active: true,

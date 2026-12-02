@@ -375,7 +375,7 @@ describe('payment-rates.service', () => {
   const rateRow = {
     id: 10, country_id: 1, member_role: 'athlete', amount: 150, currency: 'DZD',
     valid_from: '2026-01-01', valid_to: null, active: true,
-    payment_type: { code: 'kata', label: 'Kata' },
+    payment_type: { id: 1, code: 'kata', label: 'Kata' },
     country: { id: 1, name: 'Algérie', iso2: 'DZ' },
   };
 
@@ -465,6 +465,28 @@ describe('payment-rates.service', () => {
       return builder({ data: null, error: null });
     });
     await expect(ratesService.updateRate(999, { amount: 100 })).rejects.toMatchObject({ status: 404, code: 'rate_not_found' });
+  });
+
+  it('updateRate filtre le chevauchement avec un payment_type_id numérique', async () => {
+    const from = vi.mocked(supabaseAdmin.from);
+    const eqCalls: Array<[string, unknown]> = [];
+    let rateCall = 0;
+    from.mockImplementation((table) => {
+      if (table === 'payment_rates') {
+        rateCall++;
+        const b = builder({ data: rateRow, error: null });
+        b.maybeSingle = vi.fn(() => Promise.resolve({ data: rateRow, error: null }));
+        b.single = vi.fn(() => Promise.resolve({ data: { ...rateRow, amount: 200 }, error: null }));
+        b.select = vi.fn(() => { b.then = (r,j)=>Promise.resolve(rateCall===2?{data:[],error:null}:{data:rateRow,error:null}).then(r,j); return b; });
+        b.update = vi.fn(() => b);
+        b.eq = vi.fn((column: string, value: unknown) => { eqCalls.push([column, value]); return b; });
+        b.neq = vi.fn(() => b); b.is = vi.fn(() => b);
+        return b;
+      }
+      return builder({ data: null, error: null });
+    });
+    await ratesService.updateRate(10, { amount: 200 });
+    expect(eqCalls.find(([column]) => column === 'payment_type_id')?.[1]).toBe(1);
   });
 
   it('deactivateRate désactive un tarif', async () => {
@@ -646,6 +668,23 @@ describe('payments.controller/routes', () => {
     res = await request(app).post('/api/payments/rates').set('x-test-roles', 'admin').send({ payment_type_code: 'kata', amount: 150, currency: 'DZD', valid_from: '2026-01-01' });
     expect(res.status).toBe(201);
     expect(res.body.rate.id).toBe(10);
+
+    // create avec une devise étrangère
+    rateSelectCount = 0;
+    vi.mocked(supabaseAdmin.from).mockImplementation((table) => {
+      if (table === 'payment_types') return builder({ data: typeR, error: null });
+      if (table === 'payment_rates') {
+        const b = builder({ data: [], error: null });
+        b.select = vi.fn(() => { rateSelectCount++; b.then = (r,j)=>Promise.resolve(rateSelectCount===1?{data:[],error:null}:{data:rateR,error:null}).then(r,j); return b; });
+        b.insert = vi.fn(() => b);
+        b.single = vi.fn(() => Promise.resolve({ data: { ...rateR, currency: 'EUR' }, error: null }));
+        return b;
+      }
+      return builder({ data: null, error: null });
+    });
+    res = await request(app).post('/api/payments/rates').set('x-test-roles', 'admin').send({ payment_type_code: 'kata', amount: 80, currency: 'EUR', valid_from: '2026-01-01' });
+    expect(res.status).toBe(201);
+    expect(res.body.rate.currency).toBe('EUR');
 
     // update
     let rateCall = 0;

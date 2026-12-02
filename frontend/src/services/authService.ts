@@ -6,7 +6,13 @@ const REFRESH_KEY = 'kyokushin.refresh_token';
 const EXPIRES_KEY = 'kyokushin.expires_at';
 
 export const api = axios.create({
+
   baseURL: '/api',
+
+  // `/api` en relatif : le proxy Vite gère le dev local et Vercel route
+  // /api/* vers le backend en production. VITE_API_URL reste optionnel et
+  // ne doit PAS être défini dans les variables du projet Vercel.
+
   timeout: 30_000,
 });
 

@@ -15,8 +15,11 @@ import { env } from '../config/env';
  */
 export const db = new Pool({
   connectionString: env.DATABASE_URL,
-  max: 10,
-  idleTimeoutMillis: 30_000,
+  // Une seule connexion par instance de fonction : en serverless, chaque
+  // invocation est un processus court et le pool ne doit pas être dimensionné
+  // comme un serveur Node classique.
+  max: 1,
+  idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 10_000,
 });
 

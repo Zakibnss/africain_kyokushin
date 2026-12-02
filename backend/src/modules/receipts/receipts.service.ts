@@ -220,7 +220,7 @@ async function resolveMember(value: string, by?: 'member_id' | 'uuid'): Promise<
 
 async function loadTypeLabels(codes: string[]): Promise<Map<string, string>> {
   const { rows } = await db.query<TypeLabelRow>(
-    'SELECT code, label FROM public.payment_types WHERE code = ANY($1::text[])',
+    'SELECT code, label FROM public.payment_types WHERE code::text = ANY($1::text[])',
     [codes],
   );
   return new Map(rows.map((row) => [row.code, row.label]));
@@ -237,7 +237,7 @@ async function loadContributions(memberId: string, codes: string[]): Promise<Con
        LEFT JOIN public.profiles creator ON creator.user_id = tx.created_by
       WHERE pa.member_id = $1
         AND tx.status = 'validated'
-        AND pt.code = ANY($2::text[])
+        AND pt.code::text = ANY($2::text[])
       ORDER BY tx.created_at, tx.id`,
     [memberId, codes],
   );

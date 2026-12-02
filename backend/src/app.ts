@@ -55,7 +55,9 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 app.use(globalRateLimiter);
 
-app.get('/health', (_req, res) => {
+// Health check exposé à la racine (compatibilité locale et tests) et sous
+// /api/health (route attendue par Vercel, qui route tout le backend vers /api/*).
+app.get(['/health', '/api/health'], (_req, res) => {
   const timestamp = new Date().toISOString();
   res.status(200).json({ status: 'ok', service: 'kyokushin-event-manager', time: timestamp, timestamp });
 });
@@ -91,10 +93,7 @@ app.use((_req, res) => {
 
 app.use(errorHandler);
 
-if (require.main === module) {
-  app.listen(env.PORT, () => {
-    console.log(`[backend] Kyokushin Event Manager — http://localhost:${env.PORT} (${env.TIMEZONE})`);
-  });
-}
-
+// Aucun app.listen() ici : sur Vercel, la fonction serverless (`backend/api/index.ts`)
+// exporte cette application et la plateforme gère l'écoute.
+// Le démarrage local reste dans `src/server.ts`.
 export default app;

@@ -4,7 +4,14 @@ import type { MemberRole, PaymentCode, PaymentStatusValue } from './participant'
 export type PaymentMode = 'individual' | 'collective';
 export type TransactionStatus = 'validated' | 'cancelled';
 export type GlobalPaymentStatus = 'none' | 'partial' | 'paid' | 'not_applicable_all';
-export type PaymentCurrency = 'DZD';
+export type PaymentCurrency = 'DZD' | 'EUR';
+
+export const PAYMENT_CURRENCIES: PaymentCurrency[] = ['DZD', 'EUR'];
+
+export const PAYMENT_CURRENCY_LABELS: Record<PaymentCurrency, string> = {
+  DZD: 'Dinar (DZD)',
+  EUR: 'Euro (EUR)',
+};
 
 export const PAYMENT_TYPE_LABELS: Record<PaymentCode, string> = {
   kata: 'Kata',
@@ -31,8 +38,8 @@ export const STATUS_LABELS: Record<PaymentStatusValue, string> = {
   not_applicable: 'Non applicable',
 };
 
-export function formatAmount(amount: number): string {
-  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(amount)} DZD`;
+export function formatAmount(amount: number, currency: PaymentCurrency = 'DZD'): string {
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
 }
 
 export function statusBadgeClass(status: PaymentStatusValue | TransactionStatus | GlobalPaymentStatus): string {
