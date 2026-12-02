@@ -4,7 +4,7 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "installCommand": "npm install --include=dev"
+      "includeFiles": ["node_modules/**"]
     },
     "frontend": {
       "root": "frontend",
