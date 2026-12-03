@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import '../../utils/pdf-fonts';
 import { algiersDate, algiersTime } from '../../utils/time';
 
 /**

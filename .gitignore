@@ -17,6 +17,9 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+.vercel/
+backend/api/index.js
+backend/api/*.js
 
 # Logs
 *.log
