@@ -18,8 +18,8 @@ dist/
 build/
 *.tsbuildinfo
 .vercel/
-backend/api/index.js
-backend/api/*.js
+backend/api/server.js
+backend/api/*.bundle.js
 
 # Logs
 *.log
