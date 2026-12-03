@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { QrMemberInput } from '../../components/scanner/QrMemberInput';
 import { api } from '../../services/authService';
 import { PageShell } from '../../components/ui';
 import { formatAlgiersDateFr, formatAlgiersTime, useAlgiersDate } from '../../hooks/useAlgiersDate';
@@ -65,17 +66,13 @@ export function CateringScanPage(): React.JSX.Element {
   const [history, setHistory] = useState<ScanHistoryItem[]>([]);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const soundRef = useRef(soundEnabled);
+  const busyRef = useRef(false);
   soundRef.current = soundEnabled;
 
   useEffect(() => {
     setDate(today);
   }, [today]);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
 
   // Feedback auto-clear : vert 3 s, rouge 5 s, orange 3 s, jaune 4 s.
   useEffect(() => {
@@ -132,9 +129,14 @@ export function CateringScanPage(): React.JSX.Element {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    const raw = input.trim();
-    if (!raw || submitting) return;
+    await validate(input);
+  }
 
+  async function validate(rawValue: string): Promise<void> {
+    const raw = rawValue.trim();
+    if (!raw || busyRef.current) return;
+
+    busyRef.current = true;
     setSubmitting(true);
     const body: ValidateMealRequest = {
       meal_date: date,
@@ -208,10 +210,10 @@ export function CateringScanPage(): React.JSX.Element {
         beep('error');
       }
     } finally {
-      // Input toujours vidé et refocusé, y compris sur doublon et 404.
+      // Input toujours vidé, y compris sur doublon et 404.
       setInput('');
       setSubmitting(false);
-      window.requestAnimationFrame(() => inputRef.current?.focus());
+      busyRef.current = false;
     }
   }
 
@@ -270,16 +272,18 @@ export function CateringScanPage(): React.JSX.Element {
       </div>
 
       <form onSubmit={(event) => void submit(event)} className="space-y-3">
-        <div className="flex flex-wrap gap-3">
-          <input
-            ref={inputRef}
-            autoFocus
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder="Scanner ou saisir l’ID du participant (KYO-001)"
-            aria-label="Identifiant du participant"
-            className="min-w-72 flex-1 rounded-xl border-2 border-slate-300 bg-white px-5 py-4 text-xl font-medium text-slate-900 outline-none focus:border-orange-500"
-          />
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-72 flex-1">
+            <QrMemberInput
+              autoFocus
+              value={input}
+              onChange={setInput}
+              onMemberScanned={(registrationId) => void validate(registrationId)}
+              onSubmit={(registrationId) => void validate(registrationId)}
+              placeholder="Scanner ou saisir l’ID du participant (KYO-001)"
+              disabled={submitting}
+            />
+          </div>
           <button
             type="submit"
             disabled={submitting || input.trim().length === 0}

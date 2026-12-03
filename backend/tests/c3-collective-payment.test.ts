@@ -109,7 +109,7 @@ describe('C.3 — paiement collectif atomique et calcul serveur du total', () =>
     const journal: string[] = [];
     installDb([], journal);
 
-    const { response, audit } = await createCollective({
+    const { response, audit, audits } = await createCollective({
       payment_type_code: 'kata', country_id: 1, price_per_person: 150,
       member_ids: IDS, exclude_already_paid: true,
     }, ACTOR as never);
@@ -119,7 +119,21 @@ describe('C.3 — paiement collectif atomique et calcul serveur du total', () =>
     expect(response.allocations).toHaveLength(3);
     expect(response.allocations.every((item) => item.amount === 150)).toBe(true);
     expect(response.excluded).toEqual([]);
+    expect(response.price_per_person).toBe(150);
+    expect(response.per_member_status).toHaveLength(3);
+    expect(response.per_member_status.map((item) => item.member_code)).toEqual([
+      'KYO-001', 'KYO-002', 'KYO-003',
+    ]);
+    expect(response.per_member_status.every((item) => item.amount_allocated === 150)).toBe(true);
+    expect(response.per_member_status.every((item) => item.previous_status === 'none')).toBe(true);
+    expect(response.per_member_status.every((item) => item.new_status === 'paid')).toBe(true);
     expect(audit.details.total_amount).toBe(450);
+    expect(audits).toHaveLength(3);
+    expect(audits?.every((item) => item.action === 'payment_collective_member_allocated')).toBe(true);
+    expect(audits?.every((item) => item.entityTable === 'payment_allocations')).toBe(true);
+    expect(audits?.[0]?.details).toMatchObject({
+      transaction_id: 'tx-1', member_id: IDS[0], member_code: 'KYO-001', amount: 150,
+    });
     expect(journal).toContain('BEGIN');
     expect(journal).toContain('COMMIT');
     expect(journal.some((sql) => sql.includes('FOR SHARE OF m'))).toBe(true);
@@ -136,9 +150,41 @@ describe('C.3 — paiement collectif atomique et calcul serveur du total', () =>
     expect(response.transaction.total_amount).toBe(300);
     expect(response.transaction.participant_count).toBe(2);
     expect(response.allocations).toHaveLength(2);
+    expect(response.per_member_status).toHaveLength(2);
+    expect(response.per_member_status.some((item) => item.member_id === IDS[0])).toBe(false);
     expect(response.excluded).toEqual([{
       member_id: IDS[0], member_code: 'KYO-001', reason: 'already_paid',
     }]);
+  });
+
+  it('revérifie les statuts après commit et renvoie previous_status/new_status', async () => {
+    installDb([]);
+    const after = new Map<string, Map<string, unknown>>();
+    IDS.forEach((id, index) => {
+      const paid = index === 0 ? 150 : 75;
+      after.set(id, new Map([['kata', {
+        payment_type: 'kata',
+        amount_paid: paid,
+        amount_expected: 150,
+        status: paid >= 150 ? 'paid' : 'partial',
+        currency: 'DZD',
+      }]]));
+    });
+    vi.mocked(computeStatusMatrix).mockReset();
+    vi.mocked(computeStatusMatrix)
+      .mockResolvedValueOnce(statuses([]) as never)
+      .mockResolvedValueOnce(after as never);
+
+    const { response } = await createCollective({
+      payment_type_code: 'kata', country_id: 1, price_per_person: 150,
+      member_ids: IDS, exclude_already_paid: true,
+    }, ACTOR as never);
+
+    expect(vi.mocked(computeStatusMatrix)).toHaveBeenCalledTimes(2);
+    expect(response.per_member_status.map((item) => item.new_status)).toEqual([
+      'paid', 'partial', 'partial',
+    ]);
+    expect(response.per_member_status.every((item) => item.previous_status === 'none')).toBe(true);
   });
 
   it('refuse les doublons de member_ids dans la même transaction', async () => {

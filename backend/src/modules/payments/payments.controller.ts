@@ -108,6 +108,7 @@ export const createCollective = asyncHandler(async (req, res) => {
   const input = collectivePaymentSchema.parse(req.body);
   const result = await service.createCollective(input, { id: actor.id, roles: actor.roles });
   await logAudit(result.audit);
+  for (const audit of result.audits ?? []) await logAudit(audit);
   res.status(201).json(result.response);
 });
 

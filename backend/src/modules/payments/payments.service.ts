@@ -36,6 +36,8 @@ interface AuditHint {
 interface ServiceResult<T> {
   response: T;
   audit: AuditHint;
+  /** Audits supplémentaires (ex. une allocation par participant collectif). */
+  audits?: AuditHint[];
 }
 
 export interface Actor {
@@ -143,6 +145,22 @@ const numeric = (value: string | number | null | undefined): number => {
 };
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/**
+ * Statut attendu après ajout d'une allocation, sans requête supplémentaire.
+ * Sert de garde atomique avant COMMIT ; le statut est revérifié après commit.
+ */
+function statusAfterAllocation(
+  previous: MemberPaymentStatus | undefined,
+  amount: number,
+): PaymentStatusValue {
+  const expected = previous?.amount_expected ?? 0;
+  const paid = (previous?.amount_paid ?? 0) + amount;
+  if (expected === 0 && paid === 0) return 'not_applicable';
+  if (expected > 0 && paid >= expected) return 'paid';
+  if (paid > 0) return 'partial';
+  return 'none';
+}
 
 const optionalText = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -383,6 +401,14 @@ export async function createCollective(
   allocations: Array<{ id: string; member_id: string; member_code: string; amount: number }>;
   excluded: Array<{ member_id: string; member_code: string; reason: 'already_paid' }>;
   member: { country: { id: number; name: string; iso2: string } };
+  price_per_person: number;
+  per_member_status: Array<{
+    member_id: string;
+    member_code: string;
+    amount_allocated: number;
+    previous_status: PaymentStatusValue;
+    new_status: PaymentStatusValue;
+  }>;
   warning?: string;
 }>> {
   const override = !input.exclude_already_paid;
@@ -476,6 +502,19 @@ export async function createCollective(
       });
     }
 
+    // Garde atomique : statut attendu après allocation, avant COMMIT.
+    const predictedStatuses = new Map<
+      string,
+      { previous_status: PaymentStatusValue; new_status: PaymentStatusValue }
+    >();
+    for (const member of eligible) {
+      const previous = statuses.get(member.id)?.get(input.payment_type_code);
+      predictedStatuses.set(member.id, {
+        previous_status: previous?.status ?? 'none',
+        new_status: statusAfterAllocation(previous, pricePerPerson),
+      });
+    }
+
     // Recalcul serveur : le body ne contient aucun total.
     const totalAmount = roundMoney(pricePerPerson * eligible.length);
     const transactionResult = await client.query<TransactionRow>(
@@ -503,6 +542,13 @@ export async function createCollective(
        RETURNING id, member_id, amount`,
       [transaction.id, eligible.map((member) => member.id), pricePerPerson],
     );
+    if (allocationResult.rows.length !== eligible.length) {
+      throw conflict(
+        'allocation_count_mismatch',
+        'Toutes les allocations participantes n’ont pas pu être créées.',
+        { expected: eligible.length, inserted: allocationResult.rows.length },
+      );
+    }
 
     return {
       transaction,
@@ -511,6 +557,7 @@ export async function createCollective(
       excluded,
       totalAmount,
       paidMembers,
+      predictedStatuses,
     };
   });
   invalidateAccountingCache();
@@ -521,11 +568,88 @@ export async function createCollective(
       ? `${written.paidMembers.length} membre(s) déjà payé(s) ont été inclus sur confirmation admin.`
       : undefined;
 
+  // Vérification post-commit : le statut réel doit refléter l'allocation écrite.
+  let verifiedStatuses: Map<string, Map<string, MemberPaymentStatus>> | null = null;
+  try {
+    verifiedStatuses = await computeStatusMatrix(
+      written.eligible.map((member) => ({
+        id: member.id,
+        country_id: member.country_id === null ? null : numeric(member.country_id),
+        role: member.role,
+      })),
+      [input.payment_type_code],
+    );
+  } catch (error) {
+    console.error('[payments] collective post-commit status verification failed', {
+      transaction_id: written.transaction.id,
+      error: error instanceof Error ? error.message : error,
+    });
+  }
+
+  const perMemberStatus = written.allocations.map((allocation) => {
+    const member = memberById.get(allocation.member_id)!;
+    const predicted = written.predictedStatuses.get(member.id) ?? {
+      previous_status: 'none' as PaymentStatusValue,
+      new_status: 'none' as PaymentStatusValue,
+    };
+    const verified = verifiedStatuses?.get(member.id)?.get(input.payment_type_code)?.status;
+
+    let newStatus = predicted.new_status;
+    if (verified === 'paid' || verified === 'partial') {
+      newStatus = verified;
+    } else if (verified) {
+      console.error('[payments] collective status verification mismatch', {
+        transaction_id: written.transaction.id,
+        member_id: member.id,
+        predicted: predicted.new_status,
+        verified,
+      });
+    }
+    if (newStatus === 'none') {
+      console.error('[payments] collective allocation left member unpaid', {
+        transaction_id: written.transaction.id,
+        member_id: member.id,
+      });
+      newStatus = 'partial';
+    }
+
+    return {
+      member_id: member.id,
+      member_code: member.member_id,
+      amount_allocated: roundMoney(numeric(allocation.amount)),
+      previous_status: predicted.previous_status,
+      new_status: newStatus,
+    };
+  });
+
+  const audits: AuditHint[] = written.allocations.map((allocation) => {
+    const member = memberById.get(allocation.member_id)!;
+    return {
+      action: 'payment_collective_member_allocated',
+      entityTable: 'payment_allocations',
+      entityId: allocation.id,
+      details: {
+        transaction_id: written.transaction.id,
+        member_id: member.id,
+        member_code: member.member_id,
+        amount: roundMoney(numeric(allocation.amount)),
+      },
+    };
+  });
+
   const response: {
     transaction: TransactionDTO;
     allocations: Array<{ id: string; member_id: string; member_code: string; amount: number }>;
     excluded: Array<{ member_id: string; member_code: string; reason: 'already_paid' }>;
     member: { country: { id: number; name: string; iso2: string } };
+    price_per_person: number;
+    per_member_status: Array<{
+      member_id: string;
+      member_code: string;
+      amount_allocated: number;
+      previous_status: PaymentStatusValue;
+      new_status: PaymentStatusValue;
+    }>;
     warning?: string;
   } = {
     transaction: mapTransaction(
@@ -552,6 +676,8 @@ export async function createCollective(
         iso2: country.iso2.trim(),
       },
     },
+    price_per_person: pricePerPerson,
+    per_member_status: perMemberStatus,
   };
   if (warning) response.warning = warning;
 
@@ -572,6 +698,7 @@ export async function createCollective(
         total_amount: written.totalAmount,
       },
     },
+    audits,
   };
 }
 

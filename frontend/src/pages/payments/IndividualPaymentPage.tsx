@@ -8,6 +8,7 @@ import {
   type Toast,
   type ToastKind,
 } from '../../components/ui';
+import { QrMemberInput } from '../../components/scanner/QrMemberInput';
 import { useAuth } from '../../hooks/useAuth';
 import { memberService } from '../../services/memberService';
 import { paymentService } from '../../services/paymentService';
@@ -25,8 +26,7 @@ import {
   type PaymentMethod,
 } from '../../types/payment';
 import { apiErrorData, apiErrorCode, apiMessage } from '../../utils/apiMessage';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { isUuid } from '../../utils/uuid';
 
 export function IndividualPaymentPage(): React.JSX.Element {
   const { hasAnyRole } = useAuth();
@@ -61,7 +61,7 @@ export function IndividualPaymentPage(): React.JSX.Element {
   useEffect(() => {
     if (!prefill) return;
     memberService
-      .getById(prefill, UUID_PATTERN.test(prefill) ? undefined : 'member_id')
+      .getById(prefill, isUuid(prefill) ? undefined : 'member_id')
       .then((response) => setSelectedMember(response.member))
       .catch(() => undefined);
   }, [prefill]);
@@ -94,6 +94,38 @@ export function IndividualPaymentPage(): React.JSX.Element {
       setResults(response.data);
     } catch (error) {
       setErrorMessage(apiMessage(error));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const selectMember = (member: MemberDTO): void => {
+    setSelectedMember(member);
+    setResults([]);
+    setResult(null);
+    setSearchTerm(member.member_id);
+    setErrorMessage(null);
+  };
+
+  /** Scan QR ou saisie exacte : charge la fiche puis l’historique/statut courant. */
+  const loadMemberByCode = async (rawCode: string): Promise<void> => {
+    const code = rawCode.trim();
+    if (!code) return;
+    setSearching(true);
+    setErrorMessage(null);
+    try {
+      const response = await memberService.getById(code, isUuid(code) ? undefined : 'member_id');
+      selectMember(response.member);
+    } catch {
+      try {
+        const response = await memberService.list({ search: code, page_size: 20 });
+        setResults(response.data);
+        if (response.data.length === 0) {
+          setErrorMessage('Participant introuvable. Vérifiez l’ID ou utilisez la recherche par nom.');
+        }
+      } catch (error) {
+        setErrorMessage(apiMessage(error));
+      }
     } finally {
       setSearching(false);
     }
@@ -176,23 +208,20 @@ export function IndividualPaymentPage(): React.JSX.Element {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="text-lg font-semibold text-slate-900">2. Participant</h2>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <input
-              className="min-w-64 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="ID KYO-XXX ou nom…"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  void searchMembers();
-                }
-              }}
-            />
+          <div className="mt-3 flex flex-wrap items-start gap-2">
+            <div className="min-w-64 flex-1">
+              <QrMemberInput
+                value={searchTerm}
+                onChange={setSearchTerm}
+                onMemberScanned={(registrationId) => void loadMemberByCode(registrationId)}
+                onSubmit={(registrationId) => void loadMemberByCode(registrationId)}
+                placeholder="Scanner le QR ou saisir l’ID KYO-XXX / nom…"
+              />
+            </div>
             <button
               type="button"
               onClick={() => void searchMembers()}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+              className="h-fit rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
             >
               {searching ? 'Recherche…' : 'Rechercher'}
             </button>
@@ -204,9 +233,7 @@ export function IndividualPaymentPage(): React.JSX.Element {
                   key={member.id}
                   type="button"
                   onClick={() => {
-                    setSelectedMember(member);
-                    setResults([]);
-                    setResult(null);
+                    selectMember(member);
                   }}
                   className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 hover:bg-slate-50"
                 >

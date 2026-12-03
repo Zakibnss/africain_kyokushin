@@ -8,10 +8,11 @@ import {
   type Toast,
   type ToastKind,
 } from '../../components/ui';
+import { QrMemberInput } from '../../components/scanner/QrMemberInput';
 import { useAuth } from '../../hooks/useAuth';
 import { memberService } from '../../services/memberService';
 import { paymentService } from '../../services/paymentService';
-import { MEMBER_ROLE_LABELS } from '../../types/member';
+import { MEMBER_ROLE_LABELS, type MemberDTO } from '../../types/member';
 import type { PaymentCode, PaymentStatusValue } from '../../types/participant';
 import {
   formatAmount,
@@ -23,8 +24,10 @@ import {
   type CollectivePaymentRequest,
   type CollectivePaymentResponse,
   type PaymentMethod,
+  type PaymentStatusRow,
 } from '../../types/payment';
 import { apiErrorData, apiErrorCode, apiMessage } from '../../utils/apiMessage';
+import { isUuid } from '../../utils/uuid';
 
 interface ErrorMember {
   member_id?: string;
@@ -32,6 +35,18 @@ interface ErrorMember {
   reason?: string;
   amount_paid?: number;
   country_id?: number | null;
+}
+
+interface AddedMemberEntry {
+  member: MemberDTO;
+  statusRow?: PaymentStatusRow;
+}
+
+/** Badge de sélection : vert « déjà payé », orange « partiel », gris sinon. */
+function memberBadgeClass(status: PaymentStatusValue): string {
+  if (status === 'paid') return 'bg-emerald-100 text-emerald-700';
+  if (status === 'partial') return 'bg-amber-100 text-amber-700';
+  return 'bg-slate-200 text-slate-600';
 }
 
 export function CollectivePaymentPage(): React.JSX.Element {
@@ -47,6 +62,9 @@ export function CollectivePaymentPage(): React.JSX.Element {
   const [typeCode, setTypeCode] = useState<PaymentCode | ''>('');
   const [countryId, setCountryId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [addedMembers, setAddedMembers] = useState<Record<string, AddedMemberEntry>>({});
+  const [scanValue, setScanValue] = useState('');
+  const [addingMember, setAddingMember] = useState(false);
   const [price, setPrice] = useState('');
   const [priceTouched, setPriceTouched] = useState(false);
   const [excludeAlreadyPaid, setExcludeAlreadyPaid] = useState(true);
@@ -69,6 +87,8 @@ export function CollectivePaymentPage(): React.JSX.Element {
 
   useEffect(() => {
     setSelected(new Set());
+    setAddedMembers({});
+    setScanValue('');
     setPriceTouched(false);
     setResult(null);
     setErrorMessage(null);
@@ -97,10 +117,27 @@ export function CollectivePaymentPage(): React.JSX.Element {
     () => new Map((statusQuery.data?.data ?? []).map((row) => [row.member_id, row])),
     [statusQuery.data],
   );
+  const statusRowOf = (memberId: string): PaymentStatusRow | undefined =>
+    statuses.get(memberId) ?? addedMembers[memberId]?.statusRow;
   const statusOf = (memberId: string): PaymentStatusValue =>
-    statuses.get(memberId)?.by_type.find((item) => item.payment_type === typeCode)?.status ?? 'none';
+    statusRowOf(memberId)?.by_type.find((item) => item.payment_type === typeCode)?.status ?? 'none';
   const expectedOf = (memberId: string): number =>
-    statuses.get(memberId)?.by_type.find((item) => item.payment_type === typeCode)?.amount_expected ?? 0;
+    statusRowOf(memberId)?.by_type.find((item) => item.payment_type === typeCode)?.amount_expected ?? 0;
+  const paidOf = (memberId: string): number =>
+    statusRowOf(memberId)?.by_type.find((item) => item.payment_type === typeCode)?.amount_paid ?? 0;
+
+  const displayMembers = useMemo(() => {
+    const byId = new Map<string, MemberDTO>();
+    for (const member of members) byId.set(member.id, member);
+    for (const entry of Object.values(addedMembers)) {
+      if (!byId.has(entry.member.id)) byId.set(entry.member.id, entry.member);
+    }
+    return [...byId.values()];
+  }, [members, addedMembers]);
+  const memberById = useMemo(
+    () => new Map(displayMembers.map((member) => [member.id, member])),
+    [displayMembers],
+  );
 
   const selectedIds = useMemo(() => [...selected], [selected]);
   const suggestedPrice = selectedIds.length > 0 ? expectedOf(selectedIds[0]!) : 0;
@@ -115,14 +152,83 @@ export function CollectivePaymentPage(): React.JSX.Element {
     setToasts((previous) => [...previous, { id: toastId.current, kind, message }]);
   };
 
-  const toggleMember = (memberId: string, isPaid: boolean): void => {
-    if (isPaid) return;
+  const toggleMember = (memberId: string): void => {
     setSelected((previous) => {
       const next = new Set(previous);
       if (next.has(memberId)) next.delete(memberId);
       else next.add(memberId);
       return next;
     });
+  };
+
+  const removeMember = (memberId: string): void => {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      next.delete(memberId);
+      return next;
+    });
+    setAddedMembers((previous) => {
+      const next = { ...previous };
+      delete next[memberId];
+      return next;
+    });
+  };
+
+  /**
+   * Ajout par scan QR ou saisie exacte de l’ID. Le pays est vérifié côté
+   * client pour un retour immédiat ; le backend reste l’autorité finale.
+   */
+  const addMemberByCode = async (rawCode: string): Promise<void> => {
+    const code = rawCode.trim();
+    if (!code || addingMember) return;
+    if (!typeCode || countryId === null) {
+      setErrorMessage('Choisissez d’abord un type de paiement et un pays.');
+      return;
+    }
+
+    setAddingMember(true);
+    setErrorMessage(null);
+    setErrorMembers([]);
+    try {
+      const response = await memberService.getById(code, isUuid(code) ? undefined : 'member_id');
+      const member = response.member;
+
+      if (member.country?.id !== countryId) {
+        setErrorMessage(
+          `${member.first_name} ${member.last_name} (${member.member_id}) n’appartient pas au pays sélectionné.`,
+        );
+        return;
+      }
+      if (selected.has(member.id)) {
+        setErrorMessage(
+          `${member.first_name} ${member.last_name} (${member.member_id}) est déjà sélectionné.`,
+        );
+        return;
+      }
+
+      let statusRow: PaymentStatusRow | undefined = statuses.get(member.id);
+      if (!statusRow) {
+        try {
+          const statusResponse = await paymentService.status({
+            country_id: countryId,
+            payment_type_codes: [typeCode as PaymentCode],
+            search: member.member_id,
+            page_size: 1,
+          });
+          statusRow = statusResponse.data.find((row) => row.member_id === member.id);
+        } catch {
+          // Badge indisponible : la validation finale reste côté serveur.
+        }
+      }
+
+      setAddedMembers((previous) => ({ ...previous, [member.id]: { member, statusRow } }));
+      setSelected((previous) => new Set(previous).add(member.id));
+      setScanValue('');
+    } catch {
+      setErrorMessage('Participant introuvable. Vérifiez l’ID ou scannez le QR code.');
+    } finally {
+      setAddingMember(false);
+    }
   };
 
   const buildPayload = (exclude: boolean): CollectivePaymentRequest => ({
@@ -161,7 +267,7 @@ export function CollectivePaymentPage(): React.JSX.Element {
       const response = await paymentService.collective(payload);
       setResult(response);
       setConfirming(false);
-      pushToast('success', `Paiement enregistré — Réf. ${response.transaction.transaction_ref}`);
+      pushToast('success', `Paiement collectif enregistré — Réf. ${response.transaction.transaction_ref}`);
       await statusQuery.refetch();
     } catch (error) {
       const code = apiErrorCode(error);
@@ -190,6 +296,8 @@ export function CollectivePaymentPage(): React.JSX.Element {
 
   const reset = (): void => {
     setSelected(new Set());
+    setAddedMembers({});
+    setScanValue('');
     setPrice('');
     setPriceTouched(false);
     setResult(null);
@@ -239,6 +347,65 @@ export function CollectivePaymentPage(): React.JSX.Element {
         </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Ajouter un participant par scan ou saisie
+          </h2>
+          <div className="mt-3">
+            <QrMemberInput
+              value={scanValue}
+              onChange={setScanValue}
+              onMemberScanned={(registrationId) => void addMemberByCode(registrationId)}
+              onSubmit={(registrationId) => void addMemberByCode(registrationId)}
+              placeholder="Scanner le QR ou saisir l’ID (KYO-001)"
+              disabled={addingMember}
+            />
+          </div>
+          {addingMember && (
+            <p className="mt-2 text-sm text-slate-500">
+              <Spinner label="Recherche du participant…" />
+            </p>
+          )}
+          {selectedIds.length > 0 && (
+            <ul className="mt-4 flex flex-wrap gap-2" aria-label="Participants sélectionnés">
+              {selectedIds.map((memberId) => {
+                const member = memberById.get(memberId);
+                const status = statusOf(memberId);
+                const remaining = Math.max(expectedOf(memberId) - paidOf(memberId), 0);
+                const label = member
+                  ? `${member.last_name.toUpperCase()} ${member.first_name}`
+                  : memberId;
+                return (
+                  <li
+                    key={memberId}
+                    className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+                  >
+                    <span className="font-semibold text-slate-800">{label}</span>
+                    <span className="font-mono text-slate-500">{member?.member_id ?? '—'}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold ${memberBadgeClass(status)}`}
+                    >
+                      {status === 'paid'
+                        ? 'Déjà payé'
+                        : status === 'partial'
+                          ? `Partiel (reste ${formatAmount(remaining)})`
+                          : statusLabel(status)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeMember(memberId)}
+                      aria-label={`Retirer ${label}`}
+                      className="rounded-full px-1.5 font-bold text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold text-slate-900">2. Participants</h2>
             <div className="flex flex-wrap gap-2">
@@ -283,10 +450,10 @@ export function CollectivePaymentPage(): React.JSX.Element {
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((member) => {
+                  {displayMembers.map((member) => {
                     const status = statusOf(member.id);
                     const expected = expectedOf(member.id);
-                    const paid = statuses.get(member.id)?.by_type.find((s) => s.payment_type === typeCode)?.amount_paid ?? 0;
+                    const paid = paidOf(member.id);
                     const remaining = Math.max(expected - paid, 0);
                     return (
                       <tr key={member.id} className="border-t border-slate-100">
@@ -294,8 +461,7 @@ export function CollectivePaymentPage(): React.JSX.Element {
                           <input
                             type="checkbox"
                             checked={selected.has(member.id)}
-                            disabled={status === 'paid'}
-                            onChange={() => toggleMember(member.id, status === 'paid')}
+                            onChange={() => toggleMember(member.id)}
                           />
                         </td>
                         <td className="px-3 py-2 font-medium">{member.first_name} {member.last_name}</td>
@@ -303,7 +469,7 @@ export function CollectivePaymentPage(): React.JSX.Element {
                         <td className="px-3 py-2">{MEMBER_ROLE_LABELS[member.role]}</td>
                         <td className="px-3 py-2">
                           <span className={`rounded-full px-2 py-1 text-xs font-semibold ${statusBadgeClass(status)}`}>
-                            {statusLabel(status)}
+                            {status === 'paid' ? 'Déjà payé' : statusLabel(status)}
                             {status === 'partial' ? ` (reste ${formatAmount(remaining)})` : ''}
                           </span>
                         </td>
@@ -313,7 +479,7 @@ export function CollectivePaymentPage(): React.JSX.Element {
                   })}
                 </tbody>
               </table>
-              {members.length === 0 && (
+              {displayMembers.length === 0 && (
                 <p className="p-4 text-sm text-slate-500">Aucun membre dans ce pays.</p>
               )}
             </div>
@@ -441,38 +607,95 @@ export function CollectivePaymentPage(): React.JSX.Element {
         <section className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
           <h2 className="text-lg font-semibold text-emerald-800">Paiement collectif enregistré</h2>
           <p className="mt-1 text-sm text-emerald-900">
-            Réf. <span className="font-mono font-semibold">{result.transaction.transaction_ref}</span> ·{' '}
-            {result.transaction.participant_count} participants ·{' '}
-            {formatAmount(result.transaction.total_amount)}
+            Réf. <span className="font-mono font-semibold">{result.transaction.transaction_ref}</span>
           </p>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl bg-white/70 px-3 py-2">
+              <p className="text-xs uppercase tracking-wide text-emerald-700">Participants</p>
+              <p className="text-xl font-bold text-emerald-900">{result.transaction.participant_count}</p>
+            </div>
+            <div className="rounded-xl bg-white/70 px-3 py-2">
+              <p className="text-xs uppercase tracking-wide text-emerald-700">Prix / personne</p>
+              <p className="text-xl font-bold text-emerald-900">{formatAmount(result.price_per_person)}</p>
+            </div>
+            <div className="rounded-xl bg-white/70 px-3 py-2">
+              <p className="text-xs uppercase tracking-wide text-emerald-700">Total encaissé</p>
+              <p className="text-xl font-bold text-emerald-900">{formatAmount(result.transaction.total_amount)}</p>
+            </div>
+          </div>
+
           {result.warning && <p className="mt-2 text-sm text-amber-800">{result.warning}</p>}
+
+          <div className="mt-4 overflow-x-auto rounded-xl border border-emerald-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-emerald-50 text-xs uppercase text-emerald-700">
+                <tr>
+                  <th className="px-3 py-2">ID</th>
+                  <th className="px-3 py-2">Nom</th>
+                  <th className="px-3 py-2 text-right">Montant</th>
+                  <th className="px-3 py-2">Ancien statut</th>
+                  <th className="px-3 py-2">Nouveau statut</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(result.per_member_status ?? []).map((item) => {
+                  const member = memberById.get(item.member_id);
+                  return (
+                    <tr key={item.member_id} className="border-t border-emerald-100">
+                      <td className="px-3 py-2 font-mono text-xs">{item.member_code}</td>
+                      <td className="px-3 py-2">
+                        {member ? `${member.last_name.toUpperCase()} ${member.first_name}` : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-right">{formatAmount(item.amount_allocated)}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded-full px-2 py-1 text-xs font-semibold ${memberBadgeClass(item.previous_status)}`}
+                        >
+                          {statusLabel(item.previous_status)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded-full px-2 py-1 text-xs font-semibold ${memberBadgeClass(item.new_status)}`}
+                        >
+                          {statusLabel(item.new_status)}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
           {result.excluded.length > 0 && (
             <details className="mt-3 text-sm text-emerald-900">
               <summary className="cursor-pointer font-semibold">
                 Exclus (déjà payés) : {result.excluded.length}
               </summary>
               <ul className="mt-2 list-inside list-disc">
-                {result.excluded.map((item) => (
-                  <li key={item.member_id}>{item.member_code} — {item.reason}</li>
-                ))}
+                {result.excluded.map((item) => {
+                  const member = memberById.get(item.member_id);
+                  return (
+                    <li key={item.member_id}>
+                      {item.member_code}
+                      {member ? ` — ${member.last_name.toUpperCase()} ${member.first_name}` : ''} —{' '}
+                      {item.reason === 'already_paid' ? 'déjà payé' : item.reason}
+                    </li>
+                  );
+                })}
               </ul>
             </details>
           )}
+
           <div className="mt-4 flex flex-wrap gap-2">
             <Link
-              to={`/payments/transactions/${result.transaction.id}`}
+              to={`/receipts/collective/${result.transaction.id}`}
               className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-semibold text-emerald-800"
             >
-              Voir la transaction
+              Générer les reçus
             </Link>
-            <button
-              type="button"
-              disabled
-              title="Disponible en Phase 6"
-              className="cursor-not-allowed rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-500"
-            >
-              Générer les reçus (Phase 6)
-            </button>
             <button
               type="button"
               onClick={reset}
@@ -480,6 +703,12 @@ export function CollectivePaymentPage(): React.JSX.Element {
             >
               Nouveau paiement collectif
             </button>
+            <Link
+              to={`/payments/transactions/${result.transaction.id}`}
+              className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-semibold text-emerald-800"
+            >
+              Voir la transaction
+            </Link>
           </div>
         </section>
       )}

@@ -313,11 +313,34 @@ Règles métier garanties :
 | PUT | `/api/payments/rates/:id` | admin, finance_manager | Modifie montant, devise, validité, `active` ; revérifie les chevauchements hors soi-même. Audit `payment_rate_updated`. |
 | DELETE | `/api/payments/rates/:id` | admin, finance_manager | **Désactivation logique** (`active=false`), jamais de `DELETE` physique. Audit `payment_rate_deactivated`. |
 | POST | `/api/payments/individual` | admin, cashier, finance_manager | Paiement d’un membre (`member_id` UUID **ou** `member_code` `KYO-XXX`), montant libre `0 < amount ≤ 100 000 000`. Audit `payment_individual_created`. |
-| POST | `/api/payments/collective` | admin, cashier, finance_manager | Paiement de 1..500 membres d’un même pays, `price_per_person ≤ 10 000 000`, total recalculé côté serveur. Audit `payment_collective_created`. |
+| POST | `/api/payments/collective` | admin, cashier, finance_manager | Paiement de 1..500 membres d’un même pays, `price_per_person ≤ 10 000 000`, total recalculé côté serveur. Crée **une allocation par membre éligible**, met à jour le statut, écrit un audit `payment_collective_member_allocated` par participant et renvoie `per_member_status[]` (`previous_status` / `new_status`). Audit global `payment_collective_created`. |
 | GET | `/api/payments/member/:memberId` | admin, cashier, finance_manager | Historique d’un membre (`?by=member_id` pour un code `KYO-XXX`), synthèse par type, transactions triées `created_at DESC`, pagination 50 par défaut / 200 max. |
 | GET | `/api/payments/transactions/:id` | admin, cashier, finance_manager | Détail d’une transaction + allocations + indicateur `has_issued_receipts`. |
 | POST | `/api/payments/transactions/:id/cancel` **ou** `/api/payments/:id/cancel` (alias A.7) | admin, finance_manager | Annulation avec motif ≥ 10 caractères. Audit `payment_cancelled`. |
 | GET | `/api/payments/status` | admin, cashier, finance_manager, **member_manager** (lecture seule) | Phase 7 : `data[]`, `total`, `page`, `page_size`, une ligne par membre avec `by_type[]`, `total_paid`, `total_expected`, `global_status` ; `?summary=1` ajoute les KPI du jour. Une seule requête batch via `computeStatusMatrix`, jamais de N+1. |
+
+#### Scan QR dans les modules Hébergement, Restauration et Paiements
+
+Le composant partagé `frontend/src/components/scanner/QrMemberInput.tsx` ajoute un scan **client uniquement** à côté de la saisie manuelle. Aucun QR n’est stocké, aucune URL de scan n’est envoyée au backend : seul le `registration_id` (`KYO-XXX`) extrait de `/scan/:registration_id` est utilisé. Le contenu d’un QR invalide affiche « QR code invalide, réessayez. » et la caméra est arrêtée après un scan réussi.
+
+| Page | Comportement |
+|---|---|
+| Hébergement → Affecter une chambre (`/accommodation/assign`) | Scan ou saisie exacte charge la fiche complète (nom, pays, rôle) puis l’affectation active. Le `POST /assign` continue d’utiliser l’UUID interne. `Ctrl+K` / `Cmd+K` ouvre la caméra. |
+| Restauration → Validation des repas (`/catering/scan`) | Le scan déclenche **immédiatement** `POST /catering/validate` avec `{member_code, meal_date, meal}`. Aucune confirmation supplémentaire ; couleurs, compteur, historique, auto-clear et bip sont conservés. |
+| Paiements → Individuel (`/payments/individual`) | Le scan charge le membre puis son statut/montant attendu pour le type sélectionné. Le reste du formulaire est inchangé. |
+| Paiements → Collectif (`/payments/collective`) | Bloc « Ajouter un participant par scan ou saisie » : pays vérifié, doublons refusés, membres déjà payés ajoutés avec badge « Déjà payé » et bouton de retrait. Le tableau manuel reste disponible. Le total affiché reste `N × prix` mais le serveur recalcule et exclut les payés par défaut. |
+
+Raccourcis globaux : `Ctrl+K` / `Cmd+K` ou `Ctrl+Shift+S` / `Cmd+Shift+S` ouvrent le scanner, `Échap` le ferme. Sur mobile, le scanner s’affiche en plein écran avec boutons « Fermer »/« Annuler » et une entrée de secours « Choisir une image du QR code ».
+
+**Procédure de test manuel du scan :**
+
+1. Se connecter avec un rôle autorisé sur la page concernée.
+2. Cliquer sur **📷 Scanner** (ou utiliser le raccourci) : autoriser la caméra.
+3. Scanner le QR d’un membre ; vérifier que la caméra s’arrête et que l’action attendue se déclenche (fiche chargée, repas validé, statut affiché, participant ajouté).
+4. Tester la saisie manuelle du même ID : le comportement doit être identique.
+5. Tester un QR invalide (URL sans `/scan/`) : message « QR code invalide, réessayez. » sans blocage de la page.
+6. Tester « Choisir une image du QR code » si la caméra est refusée ou indisponible.
+7. En collectif, scanner un membre d’un autre pays puis un doublon : les deux ajouts doivent être refusés avec un message explicite.
 
 **Résolution du tarif attendu** — `backend/src/modules/payments/payment-status.service.ts` est l’unique point de calcul. Ordre de priorité, tarif **actif** et valide à la date du jour (`Africa/Algiers`) :
 

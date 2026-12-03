@@ -161,11 +161,23 @@ export interface CollectivePaymentRequest {
   override_confirmed?: boolean;
 }
 
+export interface CollectiveMemberStatusDTO {
+  member_id: string;
+  member_code: string;
+  amount_allocated: number;
+  previous_status: PaymentStatusValue;
+  new_status: PaymentStatusValue;
+}
+
 export interface CollectivePaymentResponse {
   transaction: TransactionDTO;
   allocations: Array<{ id: string; member_id: string; member_code: string; amount: number }>;
   excluded: Array<{ member_id: string; member_code: string; reason: 'already_paid' }>;
   member: { country: { id: number; name: string; iso2: string } };
+  /** Prix unitaire réellement appliqué par le serveur. */
+  price_per_person: number;
+  /** Statut avant/après pour chaque participant effectivement facturé. */
+  per_member_status: CollectiveMemberStatusDTO[];
   warning?: string;
 }
 
