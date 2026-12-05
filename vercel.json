@@ -1,11 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
- "backend": {
-   "root": "backend",
-   "framework": "express",
-   "buildCommand": "npm run build:vercel"
- },
+    "backend": {
+      "root": "backend",
+      "framework": "express"
+    },
     "frontend": {
       "root": "frontend",
       "framework": "vite"
