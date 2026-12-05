@@ -5,6 +5,7 @@ import { asyncHandler } from '../../utils/asyncHandler';
 import * as service from './accommodation.service';
 import {
   assignSchema,
+  assignBatchSchema,
   cancelAssignmentSchema,
   createBlockSchema,
   createRoomSchema,
@@ -168,6 +169,25 @@ export const getRoomByNumber = asyncHandler(async (req, res) => {
 export const getOccupancy = asyncHandler(async (req, res) => {
   const query = occupancyQuerySchema.parse(req.query);
   res.json(await service.getOccupancy(query));
+});
+
+export const assignRoomBatch = asyncHandler(async (req, res) => {
+  const actor = currentUser(req);
+  const input = assignBatchSchema.parse(req.body);
+  const result = await service.assignMembersBatch(input.room_id, input.member_ids, input.replace, actor.id);
+  await logAudit({
+    actorId: actor.id,
+    action: 'room_assignment_batch',
+    entityTable: 'room_assignments',
+    entityId: String(input.room_id),
+    details: {
+      room_id: input.room_id,
+      member_count: input.member_ids.length,
+      succeeded: result.succeeded.length,
+      failed_count: result.failed.length,
+    },
+  });
+  res.json({ succeeded: result.succeeded, failed: result.failed });
 });
 
 export const exportRooms = asyncHandler(async (req, res) => {

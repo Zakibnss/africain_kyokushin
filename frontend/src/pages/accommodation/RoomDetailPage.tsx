@@ -81,12 +81,20 @@ export function RoomDetailPage(): React.JSX.Element {
       subtitle="Résidents, capacité et historique"
       actions={
         canManage ? (
-          <Link
-            to="/accommodation/blocks"
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
-          >
-            Modifier la chambre
-          </Link>
+          <>
+            <Link
+              to="/accommodation/blocks"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+            >
+              Modifier la chambre
+            </Link>
+            <Link
+              to={`/accommodation/room/${roomId}/assign-multi`}
+              className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white ml-3"
+            >
+              Affecter des participants
+            </Link>
+          </>
         ) : undefined
       }
     >

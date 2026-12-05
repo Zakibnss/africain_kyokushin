@@ -191,6 +191,96 @@ Routes protégées : middleware JWT + profil actif + rôles. `/api/public/partic
 
 ---
 
+## 8. URL publique et QR codes
+
+### Variables d'environnement Vercel
+
+Sur le dashboard Vercel, les variables suivantes doivent être définies pour le projet **africainkyokushin** :
+
+| Variable | Valeur de production |
+|---|---|
+| `PUBLIC_BASE_URL` | `https://africainkyokushin.vercel.app` |
+| `VITE_PUBLIC_BASE_URL` | `https://africainkyokushin.vercel.app` |
+
+**Important** : si ces variables pointent encore sur `localhost:5173`, les QR codes générés seront invalides en production. Il faut les corriger dans les paramètres du projet Vercel et redéployer sans cache.
+
+### Format des QR codes
+
+Chaque membre possède un QR code deterministic à l'adresse :
+
+```
+https://africainkyokushin.vercel.app/scan/{registration_id}
+```
+
+Exemple : `https://africainkyokushin.vercel.app/scan/KYK-001`
+
+L'URL est reconstruite côté backend depuis `member_id` via la fonction `buildScanUrl()` dans `backend/src/services/qr.service.ts` :
+```typescript
+return `${env.PUBLIC_BASE_URL.replace(/\/$/, '')}/scan/${encodeURIComponent(registrationId)}`;
+```
+
+### Procédure de régénération des QR codes (admin)
+
+1. Se connecter en admin sur `https://africainkyokushin.vercel.app`
+2. Aller sur la page `/admin/qr-codes`
+3. Pour chaque membre (ou en batch) :
+   - Cliquer **Révoquer le QR** → pose `qr_token_revoked_at = now()`, supprime le PNG du Storage
+   - Cliquer **Réactiver le QR** → remet `qr_token_revoked_at = NULL` et régénère le PNG (URL identique, octets identiques)
+4. Télécharger les PNG (1 par membre, ou ZIP pour tous les membres) depuis `/admin/qr-codes`
+5. Imprimer les cartes avec l'URL `https://africainkyokushin.vercel.app/scan/KYK-XXX`
+
+**Avertissement** : tout changement de `PUBLIC_BASE_URL` invalide les QR déjà imprimés → il faut les régénérer avec la nouvelle URL.
+
+---
+
+## 9. Fiche publique
+
+### Route publique
+
+```
+GET /scan/{registration_id}
+```
+
+Accessible **sans authentification** depuis n'importe quel navigateur ou lecteur de code QR.
+
+### Contenu attendu de la fiche membre
+
+- Nom, prénom, ID (`member_id`), pays (avec drapeau/ISO2), rôle
+- Statuts des 5 types de paiement (payé / partiel / non payé / N/A)
+- Repas du jour (3 lignes : distribué / non distribué)
+- Hébergement (bloc + chambre, ou "Aucune chambre")
+
+### Tester les cas d'erreur
+
+| URL | Résultat attendu |
+|---|---|
+| `https://africainkyokushin.vercel.app/scan/INVALID` | "QR code invalide ou révoqué." |
+| `https://africainkyokushin.vercel.app/scan/!!invalid!!` | "Identifiant invalide." |
+
+### Tester le rate-limit
+
+- Faire 25 requêtes rapides sur `/scan/KYK-001` → **429** sur les dernières requêtes
+- Limite : **20 req/min/IP** **et** **60 req/min/registration_id**
+
+---
+
+## 10. Impression des cartes
+
+### Depuis l'admin Vercel
+
+1. Se connecter en admin sur `https://africainkyokushin.vercel.app`
+2. Aller sur `/admin/qr-codes`
+3. Télécharger les PNG (1 par membre, ou ZIP pour tous)
+4. Imprimer les cartes avec l'URL visible : `https://africainkyokushin.vercel.app/scan/KYK-XXX`
+
+### Recommandations
+
+- Tester un QRcode avant impression en masse : ouvrir l'URL sur un téléphone pour vérifier l'affichage
+- Le QRcode contient uniquement l'identifiant `registration_id` (ex. `KYO-001`) : aucune donnée sensible n'est stockée dans le code
+- En cas de changement de `PUBLIC_BASE_URL`, tous les QR doivent être régénérés (révoquer + réactiver)
+
+---
+
 ## 7. Endpoints
 
 ### Auth

@@ -640,6 +640,128 @@ export async function updateRoom(id: number, input: UpdateRoomInput): Promise<Ro
   };
 }
 
+/** Résultat d'une affectation batch. */
+interface BatchAssignmentResult {
+  succeeded: string[];
+  failed: Array<{ member_id: string; reason: string }>;
+}
+
+/** 5. Affectation groupée : chaque membre est traité individuellement (transaction FOR UPDATE). */
+export async function assignMembersBatch(
+  roomId: number,
+  memberIds: string[],
+  replace?: boolean,
+  actorId?: string,
+): Promise<BatchAssignmentResult> {
+  return withTransaction(async (client) => {
+    // Vérifier que la chambre existe et se verrouiller
+    const roomResult = await client.query<RoomRow>(
+      `SELECT id, block_id, room_number, capacity
+         FROM public.rooms
+        WHERE id = $1::bigint
+        FOR UPDATE`,
+      [roomId],
+    );
+    const room = roomResult.rows[0];
+    if (!room) throw notFound('room_not_found', 'Chambre introuvable.');
+
+    // Vérifier la capacité une seule fois au début (on compte les actives actuelles + nouvelles)
+    // On calcule l'occupée courante
+    const occupiedResult = await client.query<{ id: string }>(
+      `SELECT id FROM public.room_assignments
+         WHERE room_id = $1::bigint AND status = 'active'
+         FOR UPDATE`,
+      [roomId],
+    );
+    let currentOccupied = occupiedResult.rowCount ?? 0;
+
+    const succeeded: string[] = [];
+    const failed: Array<{ member_id: string; reason: string }> = [];
+
+    for (const memberId of memberIds) {
+      try {
+        // Vérifier que le membre existe
+        const memberResult = await client.query<{ id: string }>(
+          'SELECT id FROM public.members WHERE id = $1::uuid',
+          [memberId],
+        );
+        if (memberResult.rowCount === 0) {
+          failed.push({ member_id: memberId, reason: 'member_not_found' });
+          continue;
+        }
+
+        // Vérifier l'affectation active existante
+        const activeResult = await client.query<ActiveAssignmentLockRow>(
+          `SELECT ra.id, ra.room_id, ra.notes,
+                  r.room_number, b.id AS block_id, b.name AS block_name
+             FROM public.room_assignments ra
+             JOIN public.rooms r ON r.id = ra.room_id
+             JOIN public.accommodation_blocks b ON b.id = r.block_id
+            WHERE ra.member_id = $1::uuid AND ra.status = 'active'
+            FOR UPDATE OF ra`,
+          [memberId],
+        );
+        const active = activeResult.rows[0];
+
+        if (active && !replace) {
+          failed.push({
+            member_id: memberId,
+            reason: 'member_already_assigned',
+          });
+          continue;
+        }
+
+        if (active) {
+          const replacementNote = `remplacé: ${new Date().toISOString().slice(0, 10)}`;
+          await client.query(
+            `UPDATE public.room_assignments
+                SET status = 'cancelled',
+                    cancelled_at = now(),
+                    cancelled_by = $1::uuid,
+                    notes = CASE
+                      WHEN notes IS NULL OR btrim(notes) = '' THEN $2::text
+                      ELSE notes || ' | ' || $2::text
+                    END
+           WHERE id = $3::uuid`,
+            [actorId, replacementNote, active.id],
+          );
+        }
+
+        // Vérifier capacité après événement replace
+        if (currentOccupied >= asNumber(room.capacity)) {
+          failed.push({
+            member_id: memberId,
+            reason: 'room_capacity_exceeded',
+          });
+          continue;
+        }
+
+        // Insérer la nouvelle affectation
+        const insertedResult = await client.query<AssignmentRow>(
+          `INSERT INTO public.room_assignments
+             (room_id, member_id, status, assigned_at, assigned_by, notes)
+           VALUES ($1::bigint, $2::uuid, 'active', now(), $3::uuid, $4::text)
+           RETURNING id, room_id, member_id, status, assigned_at, assigned_by, cancelled_at, notes`,
+          [roomId, memberId, actorId, null],
+        );
+        const inserted = insertedResult.rows[0];
+        if (!inserted) {
+          failed.push({ member_id: memberId, reason: 'database_error' });
+          continue;
+        }
+
+        succeeded.push(memberId);
+        currentOccupied += 1;
+      } catch (error) {
+        const appError = error as AppError;
+        failed.push({ member_id: memberId, reason: appError.code ?? 'server_error' });
+      }
+    }
+
+    return { succeeded, failed };
+  });
+}
+
 /** 4. Suppression d'une chambre sans aucune affectation. */
 export async function deleteRoom(id: number): Promise<void> {
   await getRoomRowOr404(id);

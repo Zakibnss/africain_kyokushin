@@ -598,6 +598,36 @@ describe('Hébergement — service : recherches, occupancy, export', () => {
   });
 });
 
+/** Scénarios d'affectation batch. */
+function batchHandler(overrides: {
+  capacity?: string;
+  members?: Array<{ id: string; exists?: boolean; alreadyAssigned?: boolean }>;
+} = {}): SqlHandler {
+  const base = {
+    capacity: overrides.capacity ?? '2',
+  };
+  return (sql) => {
+    if (sql.startsWith('SELECT id FROM public.members')) {
+      if (!overrides.members) return { rows: [], rowCount: 0 };
+      return { rows: overrides.members.map((m) => ({ id: m.id })), rowCount: overrides.members.length };
+    }
+    if (sql.includes('FOR UPDATE OF ra')) {
+      if (!overrides.members) return { rows: [] };
+      return { rows: overrides.members.map((m) => ({ id: 'old', room_id: '5', room_number: '105', block_id: '1', block_name: 'Bloc A' })), rowCount: overrides.members.length };
+    }
+    if (sql.includes('FROM public.rooms') && sql.includes('FOR UPDATE')) {
+      return { rows: [{ id: 7, block_id: 1, room_number: '101', capacity: base.capacity }], rowCount: 1 };
+    }
+    if (sql.includes('room_assignments') && sql.includes('FOR UPDATE')) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.startsWith('INSERT INTO public.room_assignments')) {
+      return { rows: [{ id: 'assignment-1', room_id: '7', member_id: '11111111-1111-4111-8111-111111111111', status: 'active', assigned_at: new Date().toISOString(), assigned_by: '22222222-2222-4222-8222-222222222222', cancelled_at: null, notes: null }], rowCount: 1 };
+    }
+    return { rows: [] };
+  };
+};
+
 describe('Hébergement — contrôleurs via le vrai routeur Express', () => {
   const as = (roles: string) => (req: any) => req.set('x-test-roles', roles);
 
@@ -723,6 +753,31 @@ describe('Hébergement — contrôleurs via le vrai routeur Express', () => {
     expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'room_assignment_cancelled', entityId: 'a2',
     }));
+  });
+
+  it('POST /assign-batch traite chaque membre individuellement (succès partiels, erreurs isolées)', async () => {
+    installPgClient({
+      members: [{ id: '11111111-1111-4111-8111-111111111111', exists: true }, { id: '11111112-1111-4111-8111-111111111112', exists: true }, { id: '11111113-1111-4111-8111-111111111113', exists: false }],
+    });
+    const batchResponse = await as('accommodation_manager')(
+      request(api).post('/api/accommodation/assign-batch').send({ room_id: 10, member_ids: ['11111111-1111-4111-8111-111111111111', '11111112-1111-4111-8111-111111111112', '11111113-1111-4111-8111-111111111113'] }),
+    );
+    expect(batchResponse.status).toBe(200);
+    expect(batchResponse.body.succeeded).toContain('11111111-1111-4111-8111-111111111111');
+    expect(batchResponse.body.failed).toHaveLength(1);
+    expect(batchResponse.body.failed[0].reason).toBe('member_not_found');
+  });
+
+  it('POST /assign-batch respecte le paramètre replace (annulation affectations précédentes)', async () => {
+    installPgClient({
+      members: [{ id: '11111111-1111-4111-8111-111111111111', alreadyAssigned: true }],
+    });
+    const batchResponse = await as('accommodation_manager')(
+      request(api).post('/api/accommodation/assign-batch').send({ room_id: 10, member_ids: ['11111111-1111-4111-8111-111111111111'], replace: true }),
+    );
+    expect(batchResponse.status).toBe(200);
+    expect(batchResponse.body.succeeded).toContain('11111111-1111-4111-8111-111111111111');
+    expect(batchResponse.body.failed).toHaveLength(0);
   });
 
   it('GET /member/:memberId et GET /room exposent les recherches', async () => {

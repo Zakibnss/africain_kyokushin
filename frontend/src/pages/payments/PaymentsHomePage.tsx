@@ -39,6 +39,12 @@ export function PaymentsHomePage(): React.JSX.Element {
       tone: 'border-emerald-200 bg-emerald-50 text-emerald-800',
     },
     {
+      to: '/payments/new',
+      title: 'Nouveau paiement multi-types',
+      description: 'Paiement individuel ou collectif avec plusieurs types de paiement.',
+      tone: 'border-purple-200 bg-purple-50 text-purple-800',
+    },
+    {
       to: '/payments/member',
       title: 'Historique d’un membre',
       description: 'Consulter les transactions, les montants et les statuts par type.',

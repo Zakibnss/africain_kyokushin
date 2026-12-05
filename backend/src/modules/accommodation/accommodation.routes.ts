@@ -3,6 +3,7 @@ import { authenticate } from '../../middleware/auth';
 import { requireRole } from '../../middleware/requireRole';
 import {
   assignRoom,
+  assignRoomBatch,
   cancelAssignment,
   createBlock,
   createRoom,
@@ -44,6 +45,7 @@ accommodationRouter.get('/export/rooms', canWrite, exportRooms);
 
 // Affectations
 accommodationRouter.post('/assign', canWrite, assignRoom);
+accommodationRouter.post('/assign-batch', canWrite, assignRoomBatch);
 accommodationRouter.post('/assignments/:id/cancel', canWrite, cancelAssignment);
 
 // Recherches

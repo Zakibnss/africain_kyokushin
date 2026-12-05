@@ -70,6 +70,14 @@ export const assignSchema = z
   })
   .strict();
 
+export const assignBatchSchema = z
+  .object({
+    room_id: positiveIdSchema,
+    member_ids: z.array(z.uuid('UUID membre invalide.')).nonempty('Au moins un identifiant membre est requis.'),
+    replace: z.boolean().default(false),
+  })
+  .strict();
+
 export const cancelAssignmentSchema = z.object({ reason: notesSchema }).strict();
 
 export const memberLookupQuerySchema = z.object({

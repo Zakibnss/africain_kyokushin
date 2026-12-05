@@ -8,6 +8,7 @@ import { UsersManagementPage } from './pages/admin/UsersManagementPage';
 import { QrCodesPage } from './pages/admin/QrCodesPage';
 import { AccommodationHomePage } from './pages/accommodation/AccommodationHomePage';
 import { AssignRoomPage } from './pages/accommodation/AssignRoomPage';
+import { AssignRoomMultiPage } from './pages/accommodation/AssignRoomMultiPage';
 import { BlocksRoomsPage } from './pages/accommodation/BlocksRoomsPage';
 import { MemberAccommodationPage } from './pages/accommodation/MemberAccommodationPage';
 import { RoomDetailPage } from './pages/accommodation/RoomDetailPage';
@@ -34,6 +35,7 @@ import { ParticipantScanPage } from './pages/public/ParticipantScanPage';
 import { CateringHomePage } from './pages/catering/CateringHomePage';
 import { CateringReportsPage } from './pages/catering/CateringReportsPage';
 import { CateringScanPage } from './pages/catering/CateringScanPage';
+import { NewPaymentPage } from './pages/payments/NewPaymentPage';
 import { homeForRoles } from './types/auth';
 
 function HomeRedirect(): React.JSX.Element {
@@ -164,6 +166,16 @@ export default function App(): React.JSX.Element {
         }
       />
       <Route
+        path="/accommodation/room/:id/assign-multi"
+        element={
+          <ProtectedRoute>
+            <RoleGuard roles={['admin', 'accommodation_manager']}>
+              <AssignRoomMultiPage />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/accommodation/member/:id"
         element={
           <ProtectedRoute>
@@ -185,6 +197,16 @@ export default function App(): React.JSX.Element {
           <ProtectedRoute>
             <RoleGuard roles={['admin', 'cashier', 'finance_manager']}>
               <IndividualPaymentPage />
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/payments/new"
+        element={
+          <ProtectedRoute>
+            <RoleGuard roles={['admin', 'cashier', 'finance_manager']}>
+              <NewPaymentPage />
             </RoleGuard>
           </ProtectedRoute>
         }

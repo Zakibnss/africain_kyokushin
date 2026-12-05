@@ -12,6 +12,8 @@ export interface QrMemberInputProps {
   placeholder?: string;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Garde le scanner ouvert après un scan réussi (utile pour les modes multi-ajout). */
+  keepOpenOnScan?: boolean;
 }
 
 const INVALID_QR_MESSAGE = 'QR code invalide, réessayez.';
@@ -88,11 +90,19 @@ export function QrMemberInput({
 
       setScanError(null);
       setStatusMessage('Code détecté — chargement du participant…');
-      void stopScanner().finally(() => {
-        setScanning(false);
+      // Ne pas arrêter le scanner ni masquer l'UI si keepOpenOnScan est vrai
+      if (!keepOpenOnScan) {
+        void stopScanner().finally(() => {
+          setScanning(false);
+          callbacksRef.current.onChange(result.id);
+          callbacksRef.current.onMemberScanned?.(result.id);
+        });
+      } else {
+        // Scanneur maintenu ouvert : seulement rafraîchir le réfélecteur de décodage
+        lastDecodeRef.current = { text: decodedText, at: Date.now() };
         callbacksRef.current.onChange(result.id);
         callbacksRef.current.onMemberScanned?.(result.id);
-      });
+      }
     },
     [stopScanner],
   );
