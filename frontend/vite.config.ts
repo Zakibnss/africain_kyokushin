@@ -16,4 +16,17 @@ export default defineConfig({
       },
     },
   },
+  // Fix Zod v4 + Rollup/esbuild compatibility issue on Vercel
+  // See: https://github.com/supabase/zod/issues/1365
+  esbuild: {
+    // Remove problematic comments that esbuild/Rollup can't interpret
+    legalComments: 'inline',
+    drop: ['console', 'debugger'],
+  },
+  // Ensure Rollup also handles Zod's internal comments correctly
+  rollupOptions: {
+    output: {
+      legalComments: 'inline',
+    },
+  },
 });
